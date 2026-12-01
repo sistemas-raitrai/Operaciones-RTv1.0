@@ -1,4 +1,4 @@
-import { abrirPagoRendicion } from './control-coordinadores-pagos-ui.js';
+import { abrirPagoRendicion } from './control-coordinadores-pago-rendicion-ui.js';
 import {instalarEdicion} from './control-coordinadores-edicion-ui.js?v=20261118-v18';
 import {instalarFiltros} from './control-coordinadores-filtros-ui.js?v=20261118-v18';
 import {accesoFirma} from './control-coordinadores-acceso-ui.js?v=20261118-v18';
