@@ -1,4 +1,4 @@
-import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=rendicion-compat1';
+import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=rendicion-integrada1';
 // rendiciones_coordinadores.js
 // Rendición de gastos por grupo/coordinador (basado en Revisión financiera v2)
 
@@ -509,7 +509,11 @@ async function fetchAbonosByGroup(gid) {
 
     snap.forEach(d => {
       const x = d.data() || {};
-      if (!coordinadorAuditoriaId || x.coordinadorId !== coordinadorAuditoriaId) return;
+      const esAbonoAplicado = datosActa?.ficha?.grupoId === gid &&
+        datosActa.ficha.coordinadorId === coordinadorAuditoriaId
+        ? datosActa.ficha.abonos.some(a=>a.id===d.id)
+        : x.coordinadorId === coordinadorAuditoriaId && (x.locked === true || String(x.estado || '').toUpperCase() === 'FINALIZADO');
+      if (!coordinadorAuditoriaId || !esAbonoAplicado) return;
       const brutoMonto = coalesce(
         x.monto, x.montoCLP, x.neto, x.importe,
         x.valor, x.total, x.totalCLP, x.monto_str, 0
@@ -710,6 +714,7 @@ async function crearDescuento(gid) {
 
     await loadDescuentosForGroup(gid);
     renderResumenFinanzas();
+    document.getElementById('auditoriaIndividual')?.dispatchEvent(new Event('rendicionActualizada'));
   } catch (e) {
     console.error('[REN] crearDescuento', e);
     alert('No se pudo crear el descuento.');
@@ -728,6 +733,7 @@ async function actualizarDescuento(desc, nuevoMonto, nuevoMotivo) {
     });
     await loadDescuentosForGroup(desc.grupoId);
     renderResumenFinanzas();
+    document.getElementById('auditoriaIndividual')?.dispatchEvent(new Event('rendicionActualizada'));
   } catch (e) {
     console.error('[REN] actualizarDescuento', e);
     alert('No se pudo actualizar el descuento.');
@@ -743,6 +749,7 @@ async function eliminarDescuento(desc) {
     await deleteDoc(ref);
     await loadDescuentosForGroup(desc.grupoId);
     renderResumenFinanzas();
+    document.getElementById('auditoriaIndividual')?.dispatchEvent(new Event('rendicionActualizada'));
   } catch (e) {
     console.error('[REN] eliminarDescuento', e);
     alert('No se pudo eliminar el descuento.');
@@ -781,6 +788,7 @@ async function guardarDocsOk(gid) {
     alert('Estado de documentos guardado.');
     await loadSummaryForGroup(gid);
     renderResumenFinanzas();
+    document.getElementById('auditoriaIndividual')?.dispatchEvent(new Event('rendicionActualizada'));
   } catch (e) {
     console.error('[REN] guardarDocsOk', e);
     alert('No se pudo guardar el estado de documentos.');
@@ -1884,7 +1892,15 @@ function wireUI() {
         renderPrintActa();
 
         const contHtml = document.getElementById('printActa');
-        const actaHTML = contHtml ? contHtml.innerHTML : '<p>Sin datos para imprimir.</p>';
+        const aprobacion = datosActa?.aprobado;
+        const cierreCLP = aprobacion
+          ? `<section><h2>Resultado aprobado en CLP</h2>
+              <p>Líquido de boleta: ${moneyCLP(aprobacion.liquido)}</p>
+              <p>Saldo de rendición (positivo a favor de Rai Trai): ${moneyCLP(aprobacion.saldos.CLP)}</p>
+              <p>Cargos de equipamiento: ${moneyCLP(aprobacion.equipo)}</p>
+              <p><strong>Monto a pagar: ${moneyCLP(aprobacion.neto)}</strong></p></section>`
+          : '<p>Rendición pendiente de aprobación.</p>';
+        const actaHTML = (contHtml ? contHtml.innerHTML : '<p>Sin datos para imprimir.</p>') + cierreCLP;
 
         // Abrimos una ventana nueva SOLO para imprimir el acta
         const w = window.open('', '_blank');
@@ -2012,8 +2028,22 @@ function wireUI() {
 }
 
 let coordinadorAuditoriaId = '';
+let datosActa = null;
 const actualizarAuditoriaRendicion = instalarAuditoriaRendicion({
   auth,
+  categorias:CATEGORIAS_GASTO,
+  actualizarActa: datos => {
+    datosActa = datos;
+    if (datos && datos.ficha.coordinadorId === coordinadorAuditoriaId) {
+      state.abonos = datos.ficha.abonos.map(a=>({...a,fechaTxt:'',grupoId:datos.ficha.grupoId}));
+      renderResumenFinanzas();
+    }
+  },
+  guardarCategoria:async (seleccion,gasto,categoria) => {
+    const item = state.gastos.find(x => x.id === gasto.id && x.grupoId === seleccion.grupoId &&
+      x.coordinadorDocId === seleccion.coordinadorId.toLowerCase());
+    if (!item || !await saveCategoriaRendicion(item,categoria)) throw new Error('No se pudo guardar la categoría.');
+  },
   seleccionar: async cid => {
     coordinadorAuditoriaId = cid;
     await loadDataForCurrentFilters();
