@@ -1,3 +1,4 @@
+import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js';
 // rendiciones_coordinadores.js
 // Rendición de gastos por grupo/coordinador (basado en Revisión financiera v2)
 
@@ -470,7 +471,8 @@ async function fetchGastosByGroup({ coordEmailHint = '', grupoId = '' } = {}) {
 
       const coordFromPath = (docSnap.ref.parent.parent?.id || '').toLowerCase();
 
-      if (hint) {
+      if (grupoId && coordinadorAuditoriaId && coordFromPath !== coordinadorAuditoriaId.toLowerCase()) return;
+      if (hint && !coordinadorAuditoriaId) {
         const rawCoord = coalesce(raw.coordinador, raw.coordinadorNombre, raw.coordNombre, '');
         const cands = coordCandidates({ coordFromPath, rawCoord });
       
@@ -505,6 +507,7 @@ async function fetchAbonosByGroup(gid) {
 
     snap.forEach(d => {
       const x = d.data() || {};
+      if (!coordinadorAuditoriaId || x.coordinadorId !== coordinadorAuditoriaId) return;
       const brutoMonto = coalesce(
         x.monto, x.montoCLP, x.neto, x.importe,
         x.valor, x.total, x.totalCLP, x.monto_str, 0
@@ -540,7 +543,7 @@ async function loadSummaryForGroup(gid) {
   try {
     const ref  = doc(db,'grupos',gid,'finanzas','summary');
     const snap = await getDoc(ref);
-    state.summary = snap.exists() ? (snap.data() || {}) : null;
+    state.summary = snap.exists() ? snap.data()?.porCoordinador?.[coordinadorAuditoriaId] || null : null;
   } catch (e) {
     console.warn('[REN] loadSummaryForGroup', e);
   }
@@ -556,6 +559,7 @@ async function loadDescuentosForGroup(gid) {
     const out = [];
     snap.forEach(d => {
       const x = d.data() || {};
+      if (!coordinadorAuditoriaId || x.coordinadorId !== coordinadorAuditoriaId) return;
       out.push({
         id: d.id,
         grupoId: gid,
@@ -595,7 +599,7 @@ async function loadDataForCurrentFilters() {
     }
   }
 
-  if (!gid && !coord) return;
+  if (!gid || !coordinadorAuditoriaId) { state.summary = null; state.descuentos = []; return; }
 
   const gInfo = gid ? state.caches.grupos.get(gid) : null;
   const coordHint = coord || (gInfo?.coordEmail || '');
@@ -693,6 +697,7 @@ async function crearDescuento(gid) {
       grupoId: gid,
       monto,
       motivo,
+      coordinadorId: coordinadorAuditoriaId,
       coordEmail: (state.filtros.coord || '').toLowerCase(),
       createdAt: Date.now(),
       createdBy: (auth.currentUser?.email || '').toLowerCase()
@@ -743,6 +748,7 @@ async function eliminarDescuento(desc) {
 }
 
 async function guardarDocsOk(gid) {
+  if (!coordinadorAuditoriaId) { alert('Selecciona el coordinador de la rendición.'); return; }
   const chkB = document.getElementById('chkBoletaOk');
   const chkC = document.getElementById('chkComprobanteOk');
   const chkT = document.getElementById('chkTransferenciaOk');
@@ -759,7 +765,7 @@ async function guardarDocsOk(gid) {
   try {
     const ref = doc(db,'grupos',gid,'finanzas','summary');
     await setDoc(ref, {
-      docsOk: {
+      porCoordinador:{[coordinadorAuditoriaId]:{docsOk: {
         boleta: docBoletaOk,
         comprobante: docCompOk,
         transferencia: docTransfOk,
@@ -768,6 +774,7 @@ async function guardarDocsOk(gid) {
         by: (auth.currentUser?.email || '').toLowerCase(),
         at: Date.now()
       }
+    }},
     }, { merge:true });
     alert('Estado de documentos guardado.');
     await loadSummaryForGroup(gid);
@@ -1101,6 +1108,7 @@ function computeResumenFinanzas() {
 
 /* ====================== RESUMEN + PRINT ====================== */
 function renderResumenFinanzas() {
+  actualizarAuditoriaRendicion(state.filtros.grupo || '');
   const gid   = state.filtros.grupo || '';
   const gInfo = gid ? state.caches.grupos.get(gid) : null;
 
@@ -1887,7 +1895,7 @@ function wireUI() {
   if (btnAgregarDesc) {
     btnAgregarDesc.addEventListener('click', async () => {
       const gid = state.filtros.grupo || '';
-      if (!gid) { alert('Selecciona un grupo.'); return; }
+      if (!gid || !coordinadorAuditoriaId) { alert('Selecciona un grupo y un coordinador.'); return; }
       await crearDescuento(gid);
     });
   }
@@ -2050,6 +2058,17 @@ function wireUI() {
   // Al iniciar, dejo los datalist llenos (todos los grupos o filtrados por coord si ya está)
   rebuildGroupDatalists((state.filtros.coord || '').toLowerCase());
 }
+
+let coordinadorAuditoriaId = '';
+const actualizarAuditoriaRendicion = instalarAuditoriaRendicion({
+  auth,
+  seleccionar: async cid => {
+    coordinadorAuditoriaId = cid;
+    await loadDataForCurrentFilters();
+    renderTablaGastos();
+    renderResumenFinanzas();
+  }
+});
 
 /* ====================== ARRANQUE ====================== */
 onAuthStateChanged(auth, async (user) => {
