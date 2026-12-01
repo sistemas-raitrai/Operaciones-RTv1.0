@@ -80,6 +80,21 @@
       border: 1px solid #b87900 !important;
       font-weight: 700;
     }
+    .desglose-contador {
+      display: none;
+    }
+
+    .mostrar-desglose-contador .desglose-contador {
+      display: block;
+      margin-top: .25rem;
+      font-size: .85em;
+    }
+
+    .opcion-desglose-contador {
+      display: inline-flex;
+      align-items: center;
+      gap: .4rem;
+    }
   </style>
 </head>
 <body>
@@ -123,6 +138,11 @@
         </div>
       </div>
     </div>
+
+    <label class="opcion-desglose-contador">
+      <input type="checkbox" id="mostrarDesgloseContador">
+      Ver estudiantes y adultos
+    </label>
 
     <!-- 3️⃣ Tabla principal (el thead y tbody se rellenan desde contador.js)
          * El thead de fechas lleva data-fecha="YYYY-MM-DD" para detectar columnas visibles. -->
@@ -192,6 +212,7 @@
                 background:white; border:1px solid #ccc; padding:1rem; z-index:11000;
                 width:80%; max-height:80vh; overflow:auto;">
       <h3>Detalle de grupos</h3>
+      <ul id="resumenFechasActividad" hidden></ul>
       <table border="1" width="100%" id="tablaModal">
         <thead>
           <tr>
@@ -488,7 +509,7 @@
         s.textContent = `
           import './firebase-init.js';
           import './script.js';
-          import './contador.js';
+          import './contador.js?v=desglose-asistencia-1';
         `;
         document.body.appendChild(s);
       });
