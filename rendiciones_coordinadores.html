@@ -458,7 +458,9 @@
 
     <!-- Filtros básicos -->
     <div class="toolbar">
-      <input id="filtroCoord" type="email" placeholder="COORDINADOR(A)" list="dl-coords" />
+      <label for="filtroAnoOperativo">Año operativo</label>
+      <select id="filtroAnoOperativo"></select>
+      <input id="filtroCoord" type="search" placeholder="COORDINADOR(A)" list="dl-coords" />
       <datalist id="dl-coords"></datalist>
 
       <input id="filtroGrupo" type="text" placeholder="GRUPO (ID / Nº NEGOCIO)" list="dl-grupos" />
@@ -505,7 +507,7 @@
 
     <section id="auditoriaIndividual" hidden></section>
 
-    <div id="accionesActa" class="toolbar" hidden>
+    <div id="accionesActa" class="toolbar" hidden style="display:none">
       <button id="btnImprimirRendicion">Imprimir acta</button>
     </div>
     <div id="ajustesYDocumentos" hidden>
@@ -662,7 +664,7 @@
 
       await import('./firebase-init.js'); // inicializa Firebase
       await import('./script.js');        // reloj/usuario del encabezado (si lo usas)
-      await import('./rendiciones_coordinadores.js?v=rendicion-integrada1'); // lógica de esta página
+      await import('./rendiciones_coordinadores.js?v=rendicion-completa1'); // lógica de esta página
       console.log('✅ rendiciones_coordinadores.js cargado');
     })();
   </script>
