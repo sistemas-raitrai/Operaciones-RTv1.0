@@ -1,4 +1,4 @@
-import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=rendicion-integrada1';
+import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=rendicion-completa1';
 // rendiciones_coordinadores.js
 // Rendición de gastos por grupo/coordinador (basado en Revisión financiera v2)
 
@@ -14,7 +14,7 @@ const auth = getAuth(app);
 /* ====================== STATE ====================== */
 const state = {
   user: null,
-  filtros: { coord: '', grupo: '', grupoNombre: '' },
+  filtros: { coord: '', grupo: '', grupoNombre: '', coordinadorId:'' },
   caches: {
     grupos: new Map(),         // gid -> {numero,nombre,coordEmail,destino,paxTotal,programa,fechas,urls}
     coords: [],                // correos coordinadores
@@ -272,10 +272,10 @@ async function preloadCatalogs() {
 
     const numero   = coalesce(x.numeroNegocio, x.numNegocio, x.idNegocio, gid);
     const nombre   = coalesce(x.nombreGrupo, x.aliasGrupo, x.nombre, x.grupo, gid);
-    const coordEmail = coalesce(
+    const coordEmail = String(coalesce(
       x.coordinadorEmail, x.coordinador?.email, x.coordinador,
       x.coord, x.responsable, x.owner, ''
-    ).toLowerCase();
+    )).trim().toLowerCase();
     const destino  = coalesce(x.destino, x.lugar, '');
 
     // 🔴 PAX ESPERADOS (planificado): usamos SIEMPRE "cantidadGrupo" como fuente principal
@@ -1068,7 +1068,7 @@ function computeResumenFinanzas() {
 
 /* ====================== RESUMEN + PRINT ====================== */
 function renderResumenFinanzas() {
-  actualizarAuditoriaRendicion(state.filtros.grupo || '');
+
   const gid   = state.filtros.grupo || '';
   const gInfo = gid ? state.caches.grupos.get(gid) : null;
 
@@ -1081,7 +1081,7 @@ function renderResumenFinanzas() {
     const elFechas  = document.getElementById('infoFechas');
 
     if (elGrupo)   elGrupo.textContent   = `${gInfo.numero} — ${gInfo.nombre}`;
-    if (elCoord)   elCoord.textContent   = gInfo.coordEmail || '—';
+    if (elCoord)   elCoord.textContent   = datosActa?.ficha?.grupoId === gid ? datosActa.ficha.nombre : gInfo.coordEmail || '—';
     if (elDestino) elDestino.textContent = gInfo.destino || '—';
 
     // 🔴 PAX ESPERADOS vs PAX DECLARADOS (paxViajando)
@@ -1293,6 +1293,7 @@ function renderResumenFinanzas() {
 function renderPrintActa() {
   const gid = state.filtros.grupo || '';
   let gInfo = gid ? state.caches.grupos.get(gid) : null;
+  if (gInfo && datosActa?.ficha?.grupoId === gid) gInfo = {...gInfo,coordEmail:datosActa.ficha.nombre};
 
   // 👉 Dos posibles contenedores:
   //    - HTML nuevo:  #printActa
@@ -1657,196 +1658,116 @@ function wireUI() {
         signOut(auth).then(() => location.href = 'login.html'));
   } catch (_) {}
 
-  /* ---------------------------------------------------
-     Helper: reconstruye los datalist de grupos
-     coordVal = email del coordinador (lowercase) o ''
-  --------------------------------------------------- */
-  function rebuildGroupDatalists(coordVal = '') {
-    const dlG = document.getElementById('dl-grupos');          // por ID
-    const dlN = document.getElementById('dl-grupos-nombre');   // por nombre
-    if (dlG) dlG.innerHTML = '';
-    if (dlN) dlN.innerHTML = '';
-
-    const addOpt = (gid, info) => {
-      if (!info) return;
-
-      // ID / Nº negocio
-      if (dlG) {
-        const opt = document.createElement('option');
-        opt.value = gid; // lo que se escribe en el input
-        opt.label = `${info.numero} — ${info.nombre}`;
-        dlG.appendChild(opt);
-      }
-
-      // Nombre de grupo
-      if (dlN) {
-        const optN = document.createElement('option');
-        optN.value = info.nombre;
-        optN.label = `${info.numero} — ${info.nombre}`;
-        dlN.appendChild(optN);
-      }
-    };
-
-    // Si hay coordinador, solo sus grupos
-    if (coordVal && state.caches.groupsByCoord.has(coordVal)) {
-      for (const gid of state.caches.groupsByCoord.get(coordVal)) {
-        const info = state.caches.grupos.get(gid);
-        addOpt(gid, info);
-      }
-    } else {
-      // Sin coordinador: todos los grupos
-      for (const [gid, info] of state.caches.grupos.entries()) {
-        addOpt(gid, info);
-      }
-    }
-  }
-
-  /* ---------------------------------------------------
-     COORDINADOR  ⇒ filtra datalist de grupos
-  --------------------------------------------------- */
+  const inputAno = document.getElementById('filtroAnoOperativo');
   const inputCoord = document.getElementById('filtroCoord');
-  if (inputCoord) {
-    inputCoord.addEventListener('input', (e) => {
-      const val = (e.target.value || '').toLowerCase().trim();
-      state.filtros.coord = val;
-
-      // reconstruye las listas de grupos según el coord
-      rebuildGroupDatalists(val);
-
-      // si había un grupo seleccionado que no corresponde a ese coord, lo limpio
-      if (state.filtros.grupo) {
-        const info = state.caches.grupos.get(state.filtros.grupo);
-        const coordGrupo = (info?.coordEmail || '').toLowerCase();
-        if (val && coordGrupo && coordGrupo !== val) {
-          state.filtros.grupo = '';
-          state.filtros.grupoNombre = '';
-
-          const inpG = document.getElementById('filtroGrupo');
-          const inpN = document.getElementById('filtroNombreGrupo');
-          if (inpG) inpG.value = '';
-          if (inpN) inpN.value = '';
-        }
-      }
-    });
-  }
-
-  /* ---------------------------------------------------
-     GRUPO (ID) ⇒ rellena nombre de grupo + coord
-  --------------------------------------------------- */
   const inputGrupo = document.getElementById('filtroGrupo');
-  if (inputGrupo) {
-    inputGrupo.addEventListener('input', (e) => {
-      const gid = e.target.value || '';
-      state.filtros.grupo = gid;
+  const inputNombre = document.getElementById('filtroNombreGrupo');
+  const cargar = document.getElementById('btnCargar');
+  const aviso = document.getElementById('pagInfo');
 
-      const info = gid ? state.caches.grupos.get(gid) : null;
-      if (!info) return;
+  const ejercicios = new Set([anoOperativo()]);
+  for (const g of state.caches.grupos.values()) {
+    g.anoOperativo = anoOperativo(g.fechaInicio);
+    if (g.anoOperativo) ejercicios.add(g.anoOperativo);
+  }
+  inputAno.replaceChildren(...[...ejercicios].sort((a,b)=>b-a).map(a=>new Option(String(a),String(a))));
+  inputAno.value = String(anoOperativo());
 
-      // sincroniza nombre de grupo
-      const inputNombreGrupo = document.getElementById('filtroNombreGrupo');
-      if (inputNombreGrupo) inputNombreGrupo.value = info.nombre;
-      state.filtros.grupoNombre = info.nombre;
-
-      // sincroniza coordinador
-      const coordEmail = (info.coordEmail || '').toLowerCase();
-      const inputCoord = document.getElementById('filtroCoord');
-      if (inputCoord) inputCoord.value = coordEmail;
-      state.filtros.coord = coordEmail;
-
-      // reconstruye listas de grupos para ese coord
-      rebuildGroupDatalists(coordEmail);
-    });
+  function gruposDelAno() {
+    return [...state.caches.grupos].filter(([,g])=>g.anoOperativo === Number(inputAno.value));
   }
 
-  /* ---------------------------------------------------
-     NOMBRE DE GRUPO ⇒ rellena ID + coord
-  --------------------------------------------------- */
-  const inputNombreGrupo = document.getElementById('filtroNombreGrupo');
-  if (inputNombreGrupo) {
-    inputNombreGrupo.addEventListener('input', (e) => {
-      const val = (e.target.value || '').trim();
-      state.filtros.grupoNombre = val;
-      if (!val) return;
-
-      for (const [gid, info] of state.caches.grupos.entries()) {
-        if (
-          info.nombre === val ||
-          `${info.numero} — ${info.nombre}` === val
-        ) {
-          // setea ID grupo
-          state.filtros.grupo = gid;
-          const inpG = document.getElementById('filtroGrupo');
-          if (inpG) inpG.value = gid;
-
-          // setea coord
-          const coordEmail = (info.coordEmail || '').toLowerCase();
-          const inpC = document.getElementById('filtroCoord');
-          if (inpC) inpC.value = coordEmail;
-          state.filtros.coord = coordEmail;
-
-          rebuildGroupDatalists(coordEmail);
-          break;
-        }
-      }
-    });
+  function opcionesCoord() {
+    const personas = new Map();
+    for (const [,g] of gruposDelAno()) {
+      if (g.personas?.length) for (const [id,nombre] of g.personas) personas.set(id,nombre);
+      else if (g.coordEmail) personas.set(g.coordEmail,g.coordEmail);
+    }
+    return [...personas].map(([id,nombre])=>[id,nombre,String(nombre).trim()]);
   }
 
-  /* ---------------------------------------------------
-     BOTÓN CARGAR DATOS
-  --------------------------------------------------- */
-  const btnCargar = document.getElementById('btnCargar');
-  if (btnCargar) {
-    btnCargar.addEventListener('click', async () => {
-      const gid = state.filtros.grupo || '';
-      if (!gid && !state.filtros.coord) {
-        alert('Selecciona al menos un grupo o un coordinador.');
-        return;
-      }
-      const pagInfo = document.getElementById('pagInfo');
-      if (pagInfo) pagInfo.textContent = 'Cargando datos…';
-      await loadDataForCurrentFilters();
-      renderTablaGastos();
+  function opcionElegida() {
+    const valor = norm(inputCoord.value);
+    if (!valor) return null;
+    const coincidencias = opcionesCoord().filter(([id,nombre])=>norm(id)===valor || norm(nombre)===valor);
+    return coincidencias.length === 1 ? coincidencias[0] : null;
+  }
+
+  function gruposFiltrados() {
+    const coord = opcionElegida();
+    if (!inputCoord.value.trim()) return gruposDelAno();
+    if (!coord) return [];
+    return gruposDelAno().filter(([,g])=>g.personas?.length ?
+      g.personas.some(([id])=>id===coord[0]) : g.coordEmail===coord[0]);
+  }
+
+  function rebuildGroupDatalists() {
+    const filas = gruposFiltrados();
+    document.getElementById('dl-grupos').replaceChildren(...filas.map(([id,g])=>new Option(g.nombre,id)));
+    document.getElementById('dl-grupos-nombre').replaceChildren(...filas.map(([id,g])=>new Option(id,g.nombre)));
+  }
+
+  function refrescarSelectores() {
+    const opciones = opcionesCoord();
+    document.getElementById('dl-coords').replaceChildren(...opciones.map(([id,nombre])=>
+      new Option(nombre,opciones.filter(x=>norm(x[1])===norm(nombre)).length>1 ? id : nombre)));
+    rebuildGroupDatalists();
+  }
+
+  function limpiarRendicion() {
+    Object.assign(state.filtros,{coord:'',grupo:'',grupoNombre:'',coordinadorId:''});
+    coordinadorAuditoriaId = '';
+    state.gastos = []; state.abonos = []; state.descuentos = []; state.summary = null;
+    void actualizarAuditoriaRendicion('');
+    renderResumenFinanzas();
+  }
+  inputAno.onchange = () => {
+    inputCoord.value = inputGrupo.value = inputNombre.value = '';
+    limpiarRendicion();
+    refrescarSelectores();
+  };
+  inputCoord.oninput = () => {
+    inputGrupo.value = inputNombre.value = '';
+    limpiarRendicion();
+    rebuildGroupDatalists();
+  };
+  inputGrupo.oninput = () => {
+    inputNombre.value = gruposFiltrados().find(([id])=>id===inputGrupo.value.trim())?.[1].nombre || '';
+  };
+  inputNombre.oninput = () => {
+    const filas = gruposFiltrados().filter(([,g])=>norm(g.nombre)===norm(inputNombre.value));
+    inputGrupo.value = filas.length===1 ? filas[0][0] : '';
+  };
+  cargar.onclick = async () => {
+    const valor = inputGrupo.value.trim();
+    const filas = gruposFiltrados();
+    const exacta = filas.find(([id])=>id===valor);
+    const coincidencias = exacta ? [exacta] : filas.filter(([,g])=>valor ?
+      String(g.numero)===valor : inputNombre.value.trim() && norm(g.nombre)===norm(inputNombre.value));
+    if (coincidencias.length !== 1) {
+      aviso.textContent = coincidencias.length ? 'Hay varios grupos. Selecciona el ID exacto.' : 'Selecciona un grupo del año operativo elegido.';
+      return;
+    }
+    const [gid,g] = coincidencias[0];
+    const coord = opcionElegida();
+    inputGrupo.value = gid;
+    inputNombre.value = g.nombre;
+    Object.assign(state.filtros,{coord:'',grupo:gid,grupoNombre:g.nombre,coordinadorId:coord?.[0] || ''});
+    aviso.textContent = 'Cargando…';
+    cargar.disabled = true;
+    try {
+      await actualizarAuditoriaRendicion(gid,state.filtros.coordinadorId);
       renderResumenFinanzas();
-      if (pagInfo) pagInfo.textContent = 'Listo.';
-    });
-  }
-
-  /* ---------------------------------------------------
-     BOTÓN LIMPIAR FILTROS
-  --------------------------------------------------- */
-  const btnLimpiar = document.getElementById('btnLimpiarFiltros');
-  if (btnLimpiar) {
-    btnLimpiar.addEventListener('click', () => {
-      // 1) Reset estado de filtros
-      state.filtros.coord       = '';
-      state.filtros.grupo       = '';
-      state.filtros.grupoNombre = '';
-
-      // 2) Limpiar inputs
-      const inpCoord  = document.getElementById('filtroCoord');
-      const inpGrupo  = document.getElementById('filtroGrupo');
-      const inpNombre = document.getElementById('filtroNombreGrupo');
-
-      if (inpCoord)  inpCoord.value  = '';
-      if (inpGrupo)  inpGrupo.value  = '';
-      if (inpNombre) inpNombre.value = '';
-
-      // 3) Regenerar datalists con TODOS los grupos
-      rebuildGroupDatalists('');
-
-      // 4) Vaciar datos en pantalla
-      state.gastos     = [];
-      state.abonos     = [];
-      state.descuentos = [];
-      state.summary    = null;
-
-      renderTablaGastos();
-      renderResumenFinanzas();
-
-      const pagInfo = document.getElementById('pagInfo');
-      if (pagInfo) pagInfo.textContent = 'Filtros limpios.';
-    });
-  }
+      aviso.textContent = '';
+    } finally { cargar.disabled = false; }
+  };
+  document.getElementById('btnLimpiarFiltros').onclick = () => {
+    inputCoord.value = inputGrupo.value = inputNombre.value = '';
+    aviso.textContent = '';
+    limpiarRendicion();
+    refrescarSelectores();
+  };
+  refrescarSelectores();
 
   /* ---------------------------------------------------
      AGREGAR DESCUENTO
@@ -1878,12 +1799,13 @@ function wireUI() {
   const btnPrint = document.getElementById('btnImprimirRendicion');
   if (btnPrint) {
     btnPrint.addEventListener('click', () => {
-      const gid = state.filtros.grupo || '';
+      const gid = datosActa?.ficha?.grupoId || '';
       if (!gid) {
-        alert('Selecciona un grupo.');
+        alert('Carga la rendición antes de imprimir.');
         return;
       }
 
+      state.filtros.grupo = gid;
       // Recalcula resumen + acta en el DOM actual
       renderResumenFinanzas();
 
@@ -2052,6 +1974,33 @@ const actualizarAuditoriaRendicion = instalarAuditoriaRendicion({
   }
 });
 
+function anoOperativo(valor = new Date()) {
+  if (!valor) return null;
+  if (typeof valor === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(valor)) {
+    return Number(valor.slice(0,4)) - (Number(valor.slice(5,7)) < 3 ? 1 : 0);
+  }
+  const fecha = valor instanceof Date ? valor : toDateFromAny(valor);
+  if (!fecha || !Number.isFinite(fecha.getTime())) return null;
+  const partes = new Intl.DateTimeFormat('es-CL',{timeZone:'America/Santiago',year:'numeric',month:'numeric'}).formatToParts(fecha);
+  return Number(partes.find(p=>p.type==='year').value) - (Number(partes.find(p=>p.type==='month').value)<3 ? 1 : 0);
+}
+
+async function cargarCatalogoCoordinadores(user) {
+  const token = await user.getIdToken();
+  const respuesta = await fetch('https://southamerica-west1-sist-op-rt.cloudfunctions.net/controlCoordinadoresApi',{
+    method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
+    body:JSON.stringify({action:'rendicionCatalogo',data:{}})
+  });
+  const datos = await respuesta.json();
+  if (!respuesta.ok || !datos.ok) throw new Error(datos.error || 'No se pudo cargar el catálogo de coordinadores.');
+  for (const [gid,id,nombre] of datos.filas) {
+    const grupo = state.caches.grupos.get(gid);
+    if (!grupo) continue;
+    grupo.personas ||= [];
+    if (!grupo.personas.some(([cid])=>cid===id)) grupo.personas.push([id,nombre]);
+  }
+}
+
 /* ====================== ARRANQUE ====================== */
 onAuthStateChanged(auth, async (user) => {
   if (!user) {
@@ -2061,6 +2010,8 @@ onAuthStateChanged(auth, async (user) => {
   state.user = user;
 
   await preloadCatalogs();
+  try { await cargarCatalogoCoordinadores(user); }
+  catch (error) { document.getElementById('pagInfo').textContent = error.message; }
   wireUI();
   renderTablaGastos();
   renderResumenFinanzas();
