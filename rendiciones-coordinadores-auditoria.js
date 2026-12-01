@@ -48,6 +48,7 @@ function tabla(contenedor, encabezados) {
 
 export function instalarAuditoriaRendicion({auth, seleccionar, categorias, guardarCategoria, actualizarActa}) {
   let grupo = '';
+  let preferencia = '';
   let generacion = 0;
   let alActualizar = null;
   async function api(action,data) {
@@ -66,11 +67,12 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, guard
     return json;
   }
 
-  return async function actualizar(grupoId) {
+  return async function actualizar(grupoId, coordinadorPreferido = '') {
     const raiz = document.getElementById('auditoriaIndividual');
     const extras = document.getElementById('ajustesYDocumentos');
-    if (!raiz || grupo === grupoId) return;
+    if (!raiz || (grupo === grupoId && preferencia === coordinadorPreferido)) return;
     grupo = grupoId;
+    preferencia = coordinadorPreferido;
     if (alActualizar) raiz.removeEventListener('rendicionActualizada',alActualizar);
     actualizarActa?.(null);
     ++generacion;
@@ -99,8 +101,9 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, guard
       return b;
     };
     cabecera.append(nodo('h2','Rendición individual'),controles,aviso);
-    controles.append(select,boton('Actualizar',() => select.value ? cargar(true) : personas()),
-      boton('Imprimir acta',() => document.getElementById('btnImprimirRendicion')?.click()));
+    const imprimir = boton('Imprimir acta',() => document.getElementById('btnImprimirRendicion')?.click());
+    imprimir.hidden = true;
+    controles.append(select,boton('Actualizar',() => select.value ? cargar(true) : personas()),imprimir);
     raiz.append(cabecera,contenido);
     select.onchange = () => { void cargar(true); };
     alActualizar = () => { void cargar(); };
@@ -113,7 +116,13 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, guard
       if (grupo !== grupoId) return;
       select.replaceChildren(new Option('Selecciona al coordinador',''),
         ...lista.map(([id,nombre])=>new Option(nombre,id)));
-      if (lista.length === 1) { select.value = lista[0][0]; await cargar(true); }
+      const elegido = lista.find(([id])=>id===coordinadorPreferido);
+      if (elegido || lista.length === 1 && !coordinadorPreferido) {
+        select.value = (elegido || lista[0])[0];
+        await cargar(true);
+      } else if (coordinadorPreferido && lista.length) {
+        aviso.textContent = 'Elige al coordinador de este grupo.';
+      }
       if (!lista.length) aviso.textContent = 'No hay coordinadores disponibles para este grupo.';
     }
 
@@ -121,6 +130,7 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, guard
       const turno = ++generacion;
       const seleccion = {grupoId,coordinadorId:select.value};
       if (extras) { extras.hidden = true; raiz.before(extras); }
+      imprimir.hidden = true;
       contenido.replaceChildren();
       actualizarActa?.(null);
       aviso.textContent = '';
@@ -131,6 +141,7 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, guard
         if (turno !== generacion || grupoId !== grupo) return;
         actualizarActa?.({ficha, aprobado:aprobado?.pago || aprobado?.huella === huella ? aprobado : null});
         pintar(ficha,huella,aprobado,puedeResolverCargo,seleccion);
+        imprimir.hidden = false;
       } catch (error) {
         if (turno === generacion) aviso.textContent = error.message;
       }
@@ -283,11 +294,14 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, guard
       if (pagado) return;
       if (aprobado) cierre.append(nodo('p',aprobado.huella===huella ? 'Rendición aprobada por '+aprobado.aprobadoPor : 'Datos modificados. Requiere nueva aprobación.'));
       const clave = grupoId+'|'+seleccion.coordinadorId;
-      if (borrador?.clave !== clave) borrador = {clave,bruto:aprobado?.bruto ?? '',liquido:aprobado?.liquido ?? '',
+      if (borrador?.clave !== clave) borrador = {clave,bruto:aprobado?.bruto ?? ficha.contrato.totalBruto ?? '',liquido:aprobado?.liquido ?? '',
         devoluciones:Array.isArray(aprobado?.devoluciones) ? aprobado.devoluciones.map(x=>({...x})) :
           ['CLP','USD'].flatMap(moneda => {
             const monto = aprobado?.devoluciones?.[moneda] || ficha.docsOk?.['montoDevuelto'+moneda];
-            return monto ? [{moneda,monto,tipoCambio:moneda==='CLP'?1:'',respaldo:moneda==='CLP'?ficha.transfer:ficha.cashUsd}] : [];
+            const registro = ficha.devolucionesPortal?.find(x=>x.moneda===moneda);
+            const respaldo = registro?.respaldo || (moneda==='CLP'?ficha.transfer:ficha.cashUsd);
+            return registro || monto ? [{moneda,monto:registro?.monto ?? monto ?? '',tipoCambio:moneda==='CLP'?1:'',
+              respaldo,desdePortal:Boolean(registro)}] : [];
           })};
       const bruto = campo('Bruto constatado en la boleta',borrador.bruto);
       const liquido = campo('Líquido constatado en la boleta',borrador.liquido);
@@ -314,9 +328,17 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, guard
         dev.replaceChildren(nodo('h4','Devoluciones de dinero'));
         borrador.devoluciones.forEach((x,i) => {
           const fila = nodo('div','','ren-campos');
+          if (x.desdePortal) fila.append(nodo('span',x.monto ? 'Informado en el Portal' : 'Monto por verificar'));
+          if (x.respaldo) fila.append(enlace('Ver comprobante',x.respaldo));
           for (const [prop,label] of [['moneda','Moneda'],['monto','Monto'],['tipoCambio','CLP por unidad'],['respaldo','Comprobante o referencia']]) {
             const f = campo(label,x[prop],prop==='monto'||prop==='tipoCambio');
-            f.input.oninput = () => { x[prop] = prop==='moneda'?f.input.value.toUpperCase().trim():f.input.value; calcularTotal(); };
+            if (prop === 'tipoCambio') {
+              f.wrap.hidden = x.moneda === 'CLP';
+              f.wrap.dataset.tasa = '';
+            }
+            f.input.oninput = () => { x[prop] = prop==='moneda'?f.input.value.toUpperCase().trim():f.input.value;
+              if (prop === 'moneda') fila.querySelector('[data-tasa]')?.toggleAttribute('hidden',x.moneda==='CLP');
+              calcularTotal(); };
             fila.append(f.wrap);
           }
           fila.append(boton('Quitar devolución',()=>{borrador.devoluciones.splice(i,1);pintarDevoluciones();}));
