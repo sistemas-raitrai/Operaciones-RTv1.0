@@ -970,6 +970,19 @@ async function sincronizarGruposReservaConPagos(
 // ———————————————————————————————
 const thead = document.getElementById('thead-actividades');
 const tbody = document.getElementById('tbody-actividades');
+const mostrarDesglose = document.getElementById('mostrarDesgloseContador');
+let actualizarDetalleActividad = null;
+
+mostrarDesglose?.addEventListener('change', () => {
+  document.getElementById('tablaConteo').classList.toggle(
+    'mostrar-desglose-contador',
+    mostrarDesglose.checked
+  );
+
+  if ($.fn.DataTable.isDataTable('#tablaConteo')) {
+    $('#tablaConteo').DataTable().columns.adjust();
+  }
+});
 
 // ———————————————————————————————
 // 4️⃣ Sesión Firebase
@@ -1298,10 +1311,21 @@ async function init() {
             ? servicio.proveedor
             : '-';
 
+        const resumenPorFecha = fechasOrdenadas.map(fecha =>
+          resumirAsistenciaActividad(servicio.nombre, servicio.destino, fecha)
+        );
+        const totalActividad = sumarAsistenciaActividad(resumenPorFecha);
+
         let fila = `
           <tr class="${claseFila}">
-            <td class="sticky-col ${claseCelda}">
-              ${servicio.nombre}
+            <td class="sticky-col ${claseCelda}" data-search="${escapeHtmlReserva(servicio.nombre)}" data-order="${escapeHtmlReserva(servicio.nombre)}">
+              <span class="nombre-actividad-contador">${escapeHtmlReserva(servicio.nombre)}</span>
+              <div class="desglose-contador">
+                <button type="button" class="btn-detalle-actividad" data-servicio="${indice}">
+                  Ver todas las fechas · ${totalActividad.pax} PAX
+                </button>
+                <div>${textoDesgloseActividad(totalActividad)}</div>
+              </div>
             </td>
 
             <td class="${claseCelda}">
@@ -1324,58 +1348,19 @@ async function init() {
             </td>
         `;
 
-        fechasOrdenadas.forEach(fecha => {
-          const totalPax = grupos.reduce(
-            (suma, grupo) => {
-              const actividades =
-                grupo.itinerario?.[fecha] || [];
-
-              const totalActividad =
-                actividades
-                  .filter(actividad =>
-                    actividadCoincideReserva(
-                      actividad,
-                      servicio.nombre
-                    )
-                  )
-                  .reduce(
-                    (subtotal, actividad) =>
-                      subtotal +
-                      (parseInt(actividad.adultos) || 0) +
-                      (parseInt(actividad.estudiantes) || 0),
-                    0
-                  );
-
-              return suma + totalActividad;
-            },
-            0
-          );
-
-          const cantidadGrupos =
-            grupos.filter(grupo =>
-              (grupo.itinerario?.[fecha] || [])
-                .some(actividad =>
-                  actividadCoincideReserva(
-                    actividad,
-                    servicio.nombre
-                  )
-                )
-            ).length;
-
+        resumenPorFecha.forEach(({ fecha, pax, lista, estudiantes, adultos }) => {
+          const totalCelda = `${pax} (${lista.length})`;
           fila += `
             <td
               class="celda-interactiva ${claseCelda}"
-              data-info='${JSON.stringify({
-                actividad: servicio.nombre,
-                fecha
-              })}'
-              style="
-                cursor:pointer;
-                color:#0055a4;
-                text-decoration:underline;
-              "
+              data-servicio="${indice}"
+              data-fecha="${fecha}"
+              data-search="${totalCelda}"
+              data-order="${String(pax).padStart(12, '0')}:${String(lista.length).padStart(8, '0')}"
+              style="cursor:pointer;color:#0055a4;text-decoration:underline;"
             >
-              ${totalPax} (${cantidadGrupos})
+              <span class="total-fecha-contador">${totalCelda}</span>
+              <div class="desglose-contador">${textoDesgloseActividad({ estudiantes, adultos })}</div>
             </td>
           `;
         });
@@ -1402,17 +1387,10 @@ async function init() {
         });
       }
 
-      const celda =
-        event.target.closest('.celda-interactiva');
-
-      if (celda) {
-        const { actividad, fecha } =
-          JSON.parse(celda.dataset.info);
-
-        mostrarGruposCoincidentes(
-          actividad,
-          fecha
-        );
+      const detalle = event.target.closest('.celda-interactiva, .btn-detalle-actividad');
+      if (detalle) {
+        const servicio = servicios[Number(detalle.dataset.servicio)];
+        mostrarGruposCoincidentes(servicio.nombre, servicio.destino, detalle.dataset.fecha);
       }
     };
 
@@ -1462,6 +1440,15 @@ async function init() {
             text: 'Descargar Excel',
             exportOptions: {
               columns: ':visible',
+              format: {
+                body: (data, row, column, node) => {
+                  const valor = node?.querySelector('.nombre-actividad-contador, .total-fecha-contador');
+                  if (valor) return valor.textContent.trim();
+                  const contenido = document.createElement('template');
+                  contenido.innerHTML = String(data ?? '');
+                  return contenido.content.textContent.trim();
+                }
+              },
               modifier: {
                 search: 'applied'
               }
@@ -1584,6 +1571,11 @@ async function init() {
 
     if (btnActualizarModal) {
       btnActualizarModal.onclick = () => {
+        if (actualizarDetalleActividad) {
+          actualizarDetalleActividad();
+          return;
+        }
+
         const estado =
           window.__ULTIMO_DETALLE_MODAL__;
 
@@ -3801,85 +3793,99 @@ async function enviarReserva() {
 // 7️⃣ Modal “Detalle de grupos” (click en celda)
 //     → usa el mismo renderer DataTables que el de estadísticas
 // —————————————————————————————————————————————
-function mostrarGruposCoincidentes(
-  actividad,
-  fecha
-) {
-  const lista = grupos
-    .filter(grupo =>
-      (grupo.itinerario?.[fecha] || [])
-        .some(item =>
-          actividadCoincideReserva(
-            item,
-            actividad
-          )
-        )
-    )
-    .map(grupo => {
-      const actividadesFecha =
-        grupo.itinerario?.[fecha] || [];
+function sumarAsistenciaActividad(registros) {
+  const estudiantes = registros.reduce((suma, registro) => suma + registro.estudiantes, 0);
+  const adultos = registros.reduce((suma, registro) => suma + registro.adultos, 0);
+  return { estudiantes, adultos, pax: estudiantes + adultos };
+}
 
-      const paxActividad =
-        actividadesFecha
-          .filter(item =>
-            actividadCoincideReserva(
-              item,
-              actividad
-            )
-          )
-          .reduce(
-            (total, item) =>
-              total +
-              (parseInt(item.adultos) || 0) +
-              (parseInt(item.estudiantes) || 0),
-            0
-          );
+function resumirAsistenciaActividad(actividad, destino, fecha) {
+  const lista = [];
+  grupos.forEach(grupo => {
+    const destinos = obtenerValoresDestinoGrupoContador(grupo);
+    if (destinos.length && !grupoCoincideDestinoContador(grupo, destino)) return;
 
-      return {
-        numeroNegocio:
-          grupo.numeroNegocio || grupo.id,
-
-        nombreGrupo:
-          grupo.nombreGrupo || '',
-
-        cantidadgrupo:
-          paxActividad,
-
-        programa:
-          grupo.programa || ''
-      };
-    });
-
-  const totalGrupos =
-    lista.length;
-
-  const totalPAX =
-    lista.reduce(
-      (total, grupo) =>
-        total +
-        Number(grupo.cantidadgrupo || 0),
-      0
+    const coincidencias = (grupo.itinerario?.[fecha] || []).filter(item =>
+      actividadCoincideReserva(item, actividad)
     );
+    if (!coincidencias.length) return;
 
-  document.querySelector(
-    '#modalDetalle h3'
-  ).textContent =
-    `Detalle de grupos para el día ${formatearFechaBonita(fecha)} — Total PAX: ${totalPAX} — Total Grupos: ${totalGrupos}`;
+    lista.push({
+      grupo,
+      ...sumarAsistenciaActividad(coincidencias.map(item => ({
+        estudiantes: parseInt(item.estudiantes, 10) || 0,
+        adultos: parseInt(item.adultos, 10) || 0
+      })))
+    });
+  });
+  return { fecha, lista, ...sumarAsistenciaActividad(lista) };
+}
 
-  const dataRows = lista.map(grupo => [
-    grupo.numeroNegocio,
-    grupo.nombreGrupo,
-    grupo.cantidadgrupo,
-    grupo.programa
-  ]);
+function textoDesgloseActividad({ estudiantes, adultos }) {
+  return `Estudiantes: ${estudiantes} · Adultos: ${adultos}`;
+}
 
-  renderTablaModal(dataRows);
+function mostrarGruposCoincidentes(actividad, destino, fecha) {
+  const verDesglose = Boolean(mostrarDesglose?.checked);
+  const fechas = (fecha ? [fecha] : fechasOrdenadas)
+    .map(dia => resumirAsistenciaActividad(actividad, destino, dia))
+    .filter(resumen => fecha || resumen.lista.length);
+  const total = sumarAsistenciaActividad(fechas);
+  const gruposUnicos = new Set(fechas.flatMap(resumen => resumen.lista.map(item => item.grupo.id)));
 
-  const modalDetalle =
-    document.getElementById('modalDetalle');
+  const modal = document.getElementById('modalDetalle');
+  const periodo = fecha ? formatearFechaBonita(fecha) : 'Todas las fechas';
+  const desglose = verDesglose ? ` · ${textoDesgloseActividad(total)}` : '';
+  modal.querySelector('h3').textContent =
+    `${actividad} · ${destino} · ${periodo} · Grupos: ${gruposUnicos.size} · Total PAX: ${total.pax}${desglose}`;
 
-  modalDetalle.style.zIndex = '11000';
-  modalDetalle.style.display = 'block';
+  const resumenFechas = document.getElementById('resumenFechasActividad');
+  resumenFechas.replaceChildren();
+  resumenFechas.hidden = Boolean(fecha) || !fechas.length;
+  if (!resumenFechas.hidden) {
+    for (const resumen of fechas) {
+      const fila = document.createElement('li');
+      const detalle = verDesglose ? ` · ${textoDesgloseActividad(resumen)}` : '';
+      fila.textContent =
+        `${formatearFechaBonita(resumen.fecha)} · Grupos: ${resumen.lista.length} · PAX: ${resumen.pax}${detalle}`;
+      resumenFechas.append(fila);
+    }
+  }
+
+  const columnas = [
+    { data: 'negocio', title: 'N° Negocio' },
+    { data: 'nombre', title: 'Nombre Grupo' },
+    { data: 'pax', title: 'PAX', type: 'num' },
+    { data: 'programa', title: 'Programa' }
+  ];
+  if (!fecha) {
+    columnas.unshift({
+      data: 'fecha',
+      title: 'Fecha',
+      render: (valor, tipo) => tipo === 'display' ? formatearFechaBonita(valor) : valor
+    });
+  }
+  if (verDesglose) {
+    columnas.push(
+      { data: 'estudiantes', title: 'Estudiantes', type: 'num' },
+      { data: 'adultos', title: 'Adultos / profesores', type: 'num' }
+    );
+  }
+
+  const dataRows = fechas.flatMap(resumen => resumen.lista.map(item => ({
+    fecha: resumen.fecha,
+    negocio: escapeHtmlReserva(item.grupo.numeroNegocio || item.grupo.id),
+    nombre: escapeHtmlReserva(item.grupo.nombreGrupo),
+    pax: item.pax,
+    programa: escapeHtmlReserva(item.grupo.programa),
+    estudiantes: item.estudiantes,
+    adultos: item.adultos
+  })));
+
+  modal.style.display = 'block';
+  renderTablaModal(dataRows, columnas);
+  actualizarDetalleActividad = () => mostrarGruposCoincidentes(actividad, destino, fecha);
+  resumenFechas.hidden = Boolean(fecha) || !fechas.length;
 }
 
 // ————————————————————————————————————————
@@ -3898,7 +3904,7 @@ function getContextoVisible(table) {
   // Filas visibles (por búsqueda/filtros)
   const rows = table.rows({ search: 'applied' }).nodes().toArray();
   const pares = rows.map(row => {
-    const c0 = row.cells[0]?.textContent?.trim() || '';
+    const c0 = row.querySelector('.nombre-actividad-contador')?.textContent.trim() || '';
     const c1 = row.cells[1]?.textContent?.trim() || '';
     return { actividad: c0, destino: c1, key: `${c0}|||${c1}` };
   });
@@ -6377,6 +6383,10 @@ function renderTablaModal(
   dataRows,
   columnasPersonalizadas = null
 ) {
+  actualizarDetalleActividad = null;
+  const resumenFechas = document.getElementById('resumenFechasActividad');
+  if (resumenFechas) resumenFechas.hidden = true;
+
   const selector =
     '#tablaModal';
 
@@ -6461,12 +6471,9 @@ function renderTablaModal(
 
     autoWidth: false,
 
-    columnDefs: [
-      {
-        targets: 2,
-        type: 'num'
-      }
-    ],
+    columnDefs: columns.some(columna => columna.data === 'pax')
+      ? []
+      : [{ targets: 2, type: 'num' }],
 
     language: {
       url:
@@ -7864,4 +7871,3 @@ async function guardarVerificacionPagosEnReserva() {
     'Verificación guardada como historial de la reserva.'
   );
 }
-
