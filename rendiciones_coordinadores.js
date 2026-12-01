@@ -1,4 +1,4 @@
-import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js';
+import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=rendicion-compat1';
 // rendiciones_coordinadores.js
 // Rendición de gastos por grupo/coordinador (basado en Revisión financiera v2)
 
@@ -384,9 +384,10 @@ function gastoToItem(grupoId, gInfo, raw, coordFromPath) {
     'GASTOS DEL GRUPO'
   );
 
-  const rendOk = (typeof raw.rendicionOk === 'boolean')
-    ? !!raw.rendicionOk
-    : !!rend.ok;
+  const estadoPortal = String(raw.estado || '').trim().toUpperCase();
+  const excluido = rend.anulado === true || estadoPortal === 'RECHAZADO';
+  const rendOk = !excluido && !['PENDIENTE','GUARDADO'].includes(estadoPortal) &&
+    (raw.rendicionOk ?? rend.ok ?? false);
 
   const imgUrl = coalesce(
     raw.imgUrl,
@@ -421,6 +422,7 @@ function gastoToItem(grupoId, gInfo, raw, coordFromPath) {
     fechaTxt,
     categoriaRendicion,
     imgUrl,
+    excluido,
     rendOk,
   };
 }
@@ -823,47 +825,8 @@ function renderTablaGastos() {
       tdMon.textContent    = item.moneda || 'CLP';
       tdMonto.innerHTML    = `<span class="mono">${moneyBy(item.monto, item.moneda||'CLP')}</span>`;
 
-      // Monto aprobado
-      const wrap = document.createElement('div');
-      wrap.className = 'monto-aprob-wrap rev-cell';
-
-      const inp = document.createElement('input');
-      inp.type = 'number';
-      inp.step = '1';
-      inp.min  = '0';
-      inp.inputMode = 'numeric';
-      inp.className = 'mono monto-aprob-input';
-      inp.value = isFinite(+item.montoAprobado) ? +item.montoAprobado : +item.monto;
-
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'revbtn ghost';
-      btn.title = 'Guardar monto aprobado (y marcar rendido)';
-      btn.textContent = '💾';
-
-      const chk = document.createElement('input');
-      chk.type = 'checkbox';
-      chk.checked = !!item.rendOk;
-      chk.title = 'Marcar gasto incluido en rendición';
-
-      const doSave = async () => {
-        const val = parseMonto(inp.value);
-        const ok  = await saveMontoAprobado(item, val);
-        if (ok) {
-          chk.checked = true;
-          wrap.classList.add('saved');
-          setTimeout(()=> wrap.classList.remove('saved'), 800);
-          renderResumenFinanzas();
-        }
-      };
-
-      btn.onclick = doSave;
-      inp.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') doSave();
-      });
-
-      wrap.append(btn, inp);
-      tdMontoAprob.appendChild(wrap);
+      tdMontoAprob.textContent = item.excluido ? 'Excluido' :
+        item.rendOk ? moneyBy(item.montoAprobado,item.moneda) : 'Pendiente';
 
       // Categoría
       const sel = document.createElement('select');
@@ -902,18 +865,7 @@ function renderTablaGastos() {
         tdDoc.textContent = '—';
       }
 
-      // Checkbox OK con persistencia
-      chk.addEventListener('change', async (e) => {
-        const nuevo = !!e.target.checked;
-        const ok = await saveRendicionOk(item, nuevo);
-        if (!ok) {
-          e.target.checked = !nuevo; // revertir
-        } else {
-          renderResumenFinanzas();
-        }
-      });
-
-      tdChk.appendChild(chk);
+      tdChk.textContent = item.rendOk ? 'Sí' : '—';
 
       tr.append(
         tdFecha, tdAsunto, tdAutor, tdMon,
