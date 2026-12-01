@@ -505,35 +505,10 @@
 
     <section id="auditoriaIndividual" hidden></section>
 
-    <details id="detalleRendicionAnterior" class="card">
-    <summary>Detalle, categorías, documentos e impresión</summary>
-    <p class="muted">Aquí puedes clasificar gastos, gestionar ajustes y revisar los respaldos. El monto a pagar convertido a CLP se aprueba en Rendición individual.</p>
-    <!-- Tabla de gastos -->
-    <h3>Gastos declarados</h3>
-    <table class="finanzas" id="tblGastos">
-      <thead>
-        <tr>
-          <th>Fecha</th>
-          <th>Asunto</th>
-          <th>Autor</th>
-          <th>Moneda</th>
-          <th>Monto</th>
-          <th>Monto aprobado</th>
-          <th>Categoría</th>
-          <th>Comprobante</th>
-          <th>OK</th>
-        </tr>
-      </thead>
-      <tbody></tbody>
-    </table>
-
-
-    <div class="toolbar">
-      <span class="tag" id="resumenTabla"></span>
-      <button id="btnImprimirRendicion">Imprimir rendición</button>
+    <div id="accionesActa" class="toolbar" hidden>
+      <button id="btnImprimirRendicion">Imprimir acta</button>
     </div>
-
-    <!-- Resumen financiero y ajustes -->
+    <div id="ajustesYDocumentos" hidden>
     <!-- Descuentos de rendición -->
     <div class="card">
       <h3>Descuentos de rendición</h3>
@@ -612,7 +587,7 @@
             </td>
             <td>
               <input
-                id="montoDevueltoCLP"
+                id="montoDevueltoCLP" hidden
                 type="number"
                 min="0"
                 step="1000"
@@ -632,7 +607,7 @@
             </td>
             <td>
               <input
-                id="montoDevueltoUSD"
+                id="montoDevueltoUSD" hidden
                 type="number"
                 step="0.01"
                 min="0"
@@ -670,71 +645,7 @@
     </div>
 
 
-    <!-- Resumen financiero -->
-    <div class="card">
-      <h3>Resumen financiero</h3>
-
-      <!-- FILA CLP -->
-      <div class="resumen-financiero">
-        <div class="stat-card">
-          <div class="stat-label">Abonos totales (CLP)</div>
-          <div class="stat-value abonos" id="sumAbonos">—</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">Gastos aprobados (CLP)</div>
-          <div class="stat-value gastos" id="sumGastos">—</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">Descuentos de rendición (CLP)</div>
-          <div class="stat-value gastos" id="sumDescuentos">—</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">Gastos netos (CLP)</div>
-          <div class="stat-value gastos" id="sumGastosNetos">—</div>
-        </div>
-        <div class="stat-card highlight">
-          <div class="stat-label">Saldo esperado (CLP)</div>
-          <div class="stat-value saldo" id="sumSaldoEsperado">—</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">Monto devuelto (CLP)</div>
-          <div class="stat-value saldo" id="sumDevuelto">—</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">Resultado final (CLP)</div>
-          <div class="stat-value saldo" id="sumResultado">—</div>
-        </div>
-      </div>
-
-      <!-- FILA USD (opcional, rellenada por JS si hay datos en USD) -->
-      <div class="resumen-financiero" style="margin-top:1rem;">
-        <div class="stat-card">
-          <div class="stat-label">Abonos totales (USD)</div>
-          <div class="stat-value abonos" id="sumAbonosUSD">—</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">Gastos aprobados (USD)</div>
-          <div class="stat-value gastos" id="sumGastosUSD">—</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">Gastos netos (USD)</div>
-          <div class="stat-value gastos" id="sumGastosNetosUSD">—</div>
-        </div>
-        <div class="stat-card highlight">
-          <div class="stat-label">Saldo esperado (USD)</div>
-          <div class="stat-value saldo" id="sumSaldoEsperadoUSD">—</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">Monto devuelto (USD)</div>
-          <div class="stat-value saldo" id="sumDevueltoUSD">—</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">Resultado final (USD)</div>
-          <div class="stat-value saldo" id="sumResultadoUSD">—</div>
-        </div>
-      </div>
     </div>
-    </details>
   </div>
 
   <!-- Hoja de impresión -->
@@ -751,7 +662,7 @@
 
       await import('./firebase-init.js'); // inicializa Firebase
       await import('./script.js');        // reloj/usuario del encabezado (si lo usas)
-      await import('./rendiciones_coordinadores.js?v=rendicion-compat1'); // lógica de esta página
+      await import('./rendiciones_coordinadores.js?v=rendicion-integrada1'); // lógica de esta página
       console.log('✅ rendiciones_coordinadores.js cargado');
     })();
   </script>
