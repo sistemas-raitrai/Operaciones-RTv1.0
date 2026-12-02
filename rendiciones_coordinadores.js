@@ -1,4 +1,4 @@
-import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=rendicion-pago5';
+import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=rendicion-pago6';
 // rendiciones_coordinadores.js
 // Rendición de gastos por grupo/coordinador (basado en Revisión financiera v2)
 
@@ -1835,7 +1835,7 @@ function wireUI() {
               ${aprobacion.versionPago === 2
                 ? `<p>Saldo USD (positivo a favor de Rai Trai): USD ${Number(aprobacion.saldos.USD).toLocaleString('es-CL')}</p>`
                 : `<p>Cargos de equipamiento: ${moneyCLP(aprobacion.equipo)}</p>`}
-              <p><strong>${aprobacion.pago ? 'Pago registrado' : aprobacion.versionPago === 2 ? 'Proyección CLP antes de revisión de pago' : 'Monto aprobado histórico'}: ${moneyCLP(aprobacion.pago?.monto ?? aprobacion.neto)}</strong></p></section>`
+              <p><strong>${aprobacion.pago ? 'Pago registrado' : aprobacion.versionPago === 2 ? 'Proyección CLP antes de revisión de pago' : 'Monto aprobado histórico'}: ${moneyCLP(aprobacion.pago?.monto ?? aprobacion.pagoExportado?.neto ?? (aprobacion.versionPago === 2 ? aprobacion.bruto - aprobacion.saldos.CLP : aprobacion.neto))}</strong></p></section>`
           : '<p>Rendición pendiente de aprobación.</p>';
         const actaHTML = (contHtml ? contHtml.innerHTML : '<p>Sin datos para imprimir.</p>') + cierreCLP;
 
