@@ -1,4 +1,4 @@
-import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=rendicion-pago3';
+import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=rendicion-pago4';
 // rendiciones_coordinadores.js
 // Rendición de gastos por grupo/coordinador (basado en Revisión financiera v2)
 
@@ -1957,10 +1957,25 @@ let datosActa = null;
 const actualizarAuditoriaRendicion = instalarAuditoriaRendicion({
   auth,
   categorias:CATEGORIAS_GASTO,
-  actualizarActa: datos => {
+  actualizarActa: (datos, conservar = false) => {
     datosActa = datos;
     if (datos && datos.ficha.coordinadorId === coordinadorAuditoriaId) {
-      state.abonos = datos.ficha.abonos.map(a=>({...a,fechaTxt:'',grupoId:datos.ficha.grupoId}));
+      const {ficha} = datos;
+      state.abonos = ficha.abonos.map(a=>({...a,fechaTxt:'',grupoId:ficha.grupoId}));
+      if (conservar) {
+        const gastos = new Map(ficha.gastos.map(gasto=>[gasto.id,gasto]));
+        for (const item of state.gastos) {
+          if (item.grupoId !== ficha.grupoId || item.coordinadorDocId !== ficha.coordinadorId.toLowerCase()) continue;
+          const gasto = gastos.get(item.id);
+          if (!gasto) continue;
+          item.rendOk = gasto.aprobado;
+          item.excluido = gasto.anulado || gasto.rechazado;
+          item.rechazadoPortal = gasto.rechazado && !gasto.anulado;
+          item.montoAprobado = gasto.aprobado ? gasto.monto : null;
+          item.categoriaRendicion = gasto.categoria;
+        }
+        renderTablaGastos();
+      }
       renderResumenFinanzas();
     }
   },
