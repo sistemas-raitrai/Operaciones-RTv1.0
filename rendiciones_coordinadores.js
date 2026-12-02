@@ -1,4 +1,4 @@
-import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=rendicion-pago2';
+import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=rendicion-pago3';
 // rendiciones_coordinadores.js
 // Rendición de gastos por grupo/coordinador (basado en Revisión financiera v2)
 
@@ -1957,9 +1957,6 @@ let datosActa = null;
 const actualizarAuditoriaRendicion = instalarAuditoriaRendicion({
   auth,
   categorias:CATEGORIAS_GASTO,
-  viajesDelCoord: cid => [...state.caches.grupos].flatMap(([id,g]) =>
-    g.personas?.some(([persona])=>persona===cid) ? [{id,nombre:g.nombre,inicio:fechaCatalogo(g.fechaInicio)}] : []
-  ),
   actualizarActa: datos => {
     datosActa = datos;
     if (datos && datos.ficha.coordinadorId === coordinadorAuditoriaId) {
