@@ -1,4 +1,4 @@
-import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=rendicion-pago4';
+import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=rendicion-pago5';
 // rendiciones_coordinadores.js
 // Rendición de gastos por grupo/coordinador (basado en Revisión financiera v2)
 
@@ -1105,6 +1105,11 @@ function renderResumenFinanzas() {
     const fechasTxt = buildFechasViajeTexto(gInfo, state.summary || {});
     if (elFechas) elFechas.textContent = fechasTxt || '—';
 
+  } else {
+    for (const id of ['infoGrupo','infoCoord','infoDestino','infoPax','infoPrograma','infoFechas']) {
+      const campo = document.getElementById(id);
+      if (campo) campo.textContent = '—';
+    }
   }
 
 
@@ -1720,12 +1725,19 @@ function wireUI() {
     coordinadorAuditoriaId = '';
     state.gastos = []; state.abonos = []; state.descuentos = []; state.summary = null;
     void actualizarAuditoriaRendicion('');
+    renderTablaGastos();
     renderResumenFinanzas();
   }
   inputAno.onchange = () => {
     inputCoord.value = inputGrupo.value = inputNombre.value = '';
     limpiarRendicion();
     refrescarSelectores();
+    const ano = Number(inputAno.value);
+    cargarAsignacionesRendicion(state.user,ano).then(()=>{
+      if (Number(inputAno.value) === ano) refrescarSelectores();
+    }).catch(error=>{
+      if (Number(inputAno.value) === ano) aviso.textContent = error.message;
+    });
   };
   inputCoord.oninput = () => {
     inputGrupo.value = inputNombre.value = '';
@@ -1957,6 +1969,7 @@ let datosActa = null;
 const actualizarAuditoriaRendicion = instalarAuditoriaRendicion({
   auth,
   categorias:CATEGORIAS_GASTO,
+  personasAsignadas: gid => state.caches.grupos.get(gid)?.personas || [],
   actualizarActa: (datos, conservar = false) => {
     datosActa = datos;
     if (datos && datos.ficha.coordinadorId === coordinadorAuditoriaId) {
@@ -2026,6 +2039,44 @@ async function cargarCatalogoCoordinadores(user) {
   }
 }
 
+const consultasAsignaciones = new Map();
+function cargarAsignacionesRendicion(user,ano) {
+  const clave = user.uid+':'+ano;
+  if (consultasAsignaciones.has(clave)) return consultasAsignaciones.get(clave);
+  const consulta = (async()=>{
+    const token = await user.getIdToken();
+    const respuesta = await fetch('https://southamerica-west1-sist-op-rt.cloudfunctions.net/cargarConjuntosCoordinadores',{
+      method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
+      body:JSON.stringify({anoViaje:ano})
+    });
+    const datos = await respuesta.json();
+    if (!respuesta.ok || !datos.ok || !Array.isArray(datos.conjuntos)) {
+      throw new Error(datos.error || 'No se pudieron consultar las asignaciones de Control Coordinadores.');
+    }
+    if (state.user?.uid !== user.uid) return;
+    const nombres = new Map();
+    for (const grupo of state.caches.grupos.values()) {
+      for (const [id,nombre] of grupo.personas || []) nombres.set(id,nombre);
+    }
+    for (const plan of datos.conjuntos) {
+      const id = plan.owner === '_borradores' ? plan.coordinadorId : plan.owner;
+      if (!id || id === '_borradores' || !Array.isArray(plan.viajes)) continue;
+      const nombre = nombres.get(id) || plan.nombreCoordinador || plan.coordinadorNombre || plan.nombre || id;
+      for (const viaje of plan.viajes) {
+        const grupo = state.caches.grupos.get(String(viaje));
+        if (!grupo) continue;
+        grupo.personas ||= [];
+        if (!grupo.personas.some(([cid])=>cid===id)) grupo.personas.push([id,nombre]);
+      }
+    }
+  })().catch(error=>{
+    consultasAsignaciones.delete(clave);
+    throw error;
+  });
+  consultasAsignaciones.set(clave,consulta);
+  return consulta;
+}
+
 /* ====================== ARRANQUE ====================== */
 onAuthStateChanged(auth, async (user) => {
   if (!user) {
@@ -2034,10 +2085,15 @@ onAuthStateChanged(auth, async (user) => {
   }
   state.user = user;
 
+  consultasAsignaciones.clear();
   await preloadCatalogs();
+  const errores = [];
   try { await cargarCatalogoCoordinadores(user); }
-  catch (error) { document.getElementById('pagInfo').textContent = error.message; }
+  catch (error) { errores.push(error.message); }
+  try { await cargarAsignacionesRendicion(user,anoOperativo()); }
+  catch (error) { errores.push(error.message); }
   wireUI();
+  if (errores.length) document.getElementById('pagInfo').textContent = errores.join(' · ');
   renderTablaGastos();
   renderResumenFinanzas();
 });
