@@ -1,12 +1,13 @@
 // En vivo — dónde están los grupos (solo lectura, sin auth)
 
-import { app, db } from './firebase-core.js';
+import { db } from './firebase-core.js';
 import { collection, getDocs } from 'https://www.gstatic.com/firebasejs/11.7.3/firebase-firestore.js';
 
 /* ===== Config ===== */
 const DEFAULT_FORCE_NOW_ISO = '';            // ej. '2025-12-15T10:00'
 const DURACION_POR_DEFECTO_MIN = 60;
 const AUTO_REFRESH_MS = 30 * 60 * 1000;
+const CLOCK_REFRESH_MS = 15_000;
 
 /* ===== Utils fecha/hora ===== */
 const pad2 = n => String(n).padStart(2,'0');
@@ -108,9 +109,14 @@ const actFilter = document.getElementById('actFilter');
 const btnClearActs = document.getElementById('btnClearActs');
 const hiddenCount = document.getElementById('hiddenCount');
 const hud = document.getElementById('hud');
+let refreshStatus = 'Cargando…';
 
 function fmtFechaHumana(d){ return d.toLocaleString('es-CL',{dateStyle:'medium', timeStyle:'short'}); }
-function setLastRefresh(d){ if(lastRefresh) lastRefresh.textContent = `Actualizado: ${fmtFechaHumana(d)}`; updateHUD(); }
+function setStatus(message){
+  refreshStatus = message;
+  lastRefresh.textContent = message;
+  updateHUD();
+}
 
 /* ===== Filtros de actividades ===== */
 const hiddenActs = new Set();
@@ -125,8 +131,9 @@ function buildActivityOptions(grupos, fechaISO){
     const list = Array.isArray(g.itinerario?.[fechaISO]) ? g.itinerario[fechaISO] : [];
     for(const a of list){ const n = normName(a?.actividad); if(n) set.add(n); }
   }
+  for(const name of hiddenActs){ if(!set.has(name)) hiddenActs.delete(name); }
   const arr = [...set].sort((a,b)=>a.localeCompare(b));
-  actFilter.innerHTML = arr.map(n => `<option value="${n}" ${hiddenActs.has(n)?'selected':''}>${n}</option>`).join('');
+  actFilter.replaceChildren(...arr.map(name => new Option(name, name, false, hiddenActs.has(name))));
   hiddenCount.textContent = `${hiddenActs.size} ocultas`;
 }
 function filtrarActividades(lista){
@@ -138,7 +145,15 @@ function filtrarActividades(lista){
 function buildDestinos(grupos){
   const set = new Set(); grupos.forEach(g=>{ if(g.destino) set.add(g.destino); });
   const list = ['__ALL__', ...[...set].sort((a,b)=>a.localeCompare(b))];
-  filtroDestino.innerHTML = list.map(v=>`<option value="${v}">${v==='__ALL__'?'Todos':v}</option>`).join('');
+  const selected = filtroDestino.value;
+  filtroDestino.replaceChildren(...list.map(value => new Option(value === '__ALL__' ? 'Todos' : value, value)));
+  filtroDestino.value = list.includes(selected) ? selected : '__ALL__';
+}
+
+function escapeHTML(value){
+  return String(value).replace(/[&<>"']/g, char => ({
+    '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+  })[char]);
 }
 
 function render(grupos, dNow){
@@ -157,7 +172,7 @@ function render(grupos, dNow){
 
   cont.innerHTML = '';
   if(!porDestino.size){
-    cont.innerHTML = `<div class="pill">No hay grupos activos para ${dISO}${filtro==='__ALL__'?'':` en ${filtro}`}</div>`;
+    cont.innerHTML = `<div class="notice" role="status">No hay grupos activos para ${dISO}${filtro==='__ALL__'?'':` en ${escapeHTML(filtro)}`}</div>`;
     applyAutoMode();
     return;
   }
@@ -171,9 +186,9 @@ function render(grupos, dNow){
 
     blk.innerHTML = `
       <div class="destino-hd">
-        <h2>Destino: ${destino}</h2>
-        <span class="pill">${lista.length} grupo(s)</span>
-        <span class="pill">Hoy: ${dISO}</span>
+        <h2>${escapeHTML(destino)}</h2>
+        <span class="pill">${lista.length} ${lista.length === 1 ? 'grupo' : 'grupos'}</span>
+        <span class="pill">${dISO}</span>
       </div>
       <div class="grupo-grid"></div>
     `;
@@ -192,12 +207,11 @@ function render(grupos, dNow){
       
       const headerHTML = `
         <div>
-          <h3>${(g.nombreGrupo||'—')}· N° ${g.numeroNegocio ?? g.id}</h3>
-          <br>
-          <div class="sub">Programa: ${(g.programa||'—')}</div>
-          <div class="sub">PAX: ${(pax ?? '—')}</div>
-          <div class="sub">Coordinador(a): ${coordinadorTexto(g)}</div>
-          <div class="sub">Vendedor(a): ${vendedoraTexto(g)}</div> 
+          <h3>${escapeHTML((g.nombreGrupo||'—'))} · N° ${escapeHTML(g.numeroNegocio ?? g.id)}</h3>
+          <div class="sub">Programa: ${escapeHTML((g.programa||'—'))}</div>
+          <div class="sub">PAX: ${escapeHTML((pax ?? '—'))}</div>
+          <div class="sub">Coordinador(a): ${escapeHTML(coordinadorTexto(g))}</div>
+          <div class="sub">Vendedor(a): ${escapeHTML(vendedoraTexto(g))}</div> 
         </div>
       `;
 
@@ -216,24 +230,24 @@ function render(grupos, dNow){
           <div class="stage">
             <div class="stage-hd">Antes</div>
             <div class="stage-box">
-              <div class="title">${prevTxt}</div>
-              <div class="time">${prevRange || '—'}</div>
+              <div class="title">${escapeHTML(prevTxt)}</div>
+              <div class="time">${escapeHTML(prevRange || '—')}</div>
             </div>
           </div>
 
           <div class="stage">
             <div class="stage-hd">Ahora</div>
             <div class="stage-box stage-now">
-              <div class="title">${nowTxt}</div>
-              <div class="time">${nowRange || '—'}</div>
+              <div class="title">${escapeHTML(nowTxt)}</div>
+              <div class="time">${escapeHTML(nowRange || '—')}</div>
             </div>
           </div>
 
           <div class="stage">
             <div class="stage-hd">Después</div>
             <div class="stage-box">
-              <div class="title">${nextTxt}</div>
-              <div class="time">${nextRange || '—'}</div>
+              <div class="title">${escapeHTML(nextTxt)}</div>
+              <div class="time">${escapeHTML(nextRange || '—')}</div>
             </div>
           </div>
         `;
@@ -245,8 +259,8 @@ function render(grupos, dNow){
           const cls = (ini<=nowMin && nowMin<fin) ? 'is-now' : (fin<=nowMin ? 'is-past' : '');
           return `
             <div class="act-item ${cls}">
-              <div class="name">${normName(a?.actividad)}</div>
-              <div class="time">${a?.horaInicio||'--:--'} – ${obtenerFin(a)}</div>
+              <div class="name">${escapeHTML(normName(a?.actividad))}</div>
+              <div class="time">${escapeHTML(a?.horaInicio||'--:--')} – ${escapeHTML(obtenerFin(a))}</div>
             </div>
           `;
         }).join('') || `<div class="act-item"><div class="name">—</div><div class="time">—</div></div>`;
@@ -279,7 +293,7 @@ function updateHUD(){
   if(!hud) return;
   const mode = (autoModeSel?.value || '__OFF__');
   const label = (mode==='__OFF__') ? 'SIN MOVIMIENTO' : mode;
-  hud.textContent = `Actualizado: ${fmtFechaHumana(new Date())} · ${label} · vel ${humanSpeedLabel()} · click/M: UI · F: fullscreen`;
+  hud.textContent = `Mostrar panel · ${refreshStatus} · ${label} · ${humanSpeedLabel()}`;
 }
 
 function initUI(){
@@ -291,21 +305,21 @@ function initUI(){
 
   // Simulación input
   if(state.forceNowIso){
-    let v=state.forceNowIso; if(/^\d{4}-\d{2}-\d{2}$/.test(v)) v+='T12:00'; v=v.replace(/:\d{2}$/,'');
+    let v=state.forceNowIso; if(/^\d{4}-\d{2}-\d{2}$/.test(v)) v+='T12:00';
     simNowInput && (simNowInput.value = v);
   }
 
   simNowInput?.addEventListener('change', ()=>{ state.forceNowIso = simNowInput.value || null; cargarYRender(); });
   btnNowReal?.addEventListener('click', ()=>{ state.forceNowIso=null; simNowInput.value=''; cargarYRender(); });
   btnRefrescar?.addEventListener('click', ()=>cargarYRender());
-  filtroDestino?.addEventListener('change', ()=>cargarYRender());
-  viewModeSel?.addEventListener('change', ()=>render(lastGrupos, lastNow));
+  filtroDestino?.addEventListener('change', ()=>renderCached());
+  viewModeSel?.addEventListener('change', ()=>renderCached());
   autoSpeed?.addEventListener('input', ()=>{ speedLabel && (speedLabel.textContent=humanSpeedLabel()); applyAutoMode(); updateHUD(); });
   autoModeSel?.addEventListener('change', ()=>{ applyAutoMode(); updateHUD(); });
 
   // Filtros actividades
-  actFilter?.addEventListener('change', ()=>{ setHiddenFromSelect(); render(lastGrupos, lastNow); });
-  btnClearActs?.addEventListener('click', ()=>{ hiddenActs.clear(); buildActivityOptions(lastGrupos, isoDate(lastNow)); render(lastGrupos, lastNow); });
+  actFilter?.addEventListener('change', ()=>{ setHiddenFromSelect(); renderCached(); });
+  btnClearActs?.addEventListener('click', ()=>{ hiddenActs.clear(); if(lastNow) buildActivityOptions(lastGrupos, isoDate(lastNow)); renderCached(); });
 
   // Ocultar/mostrar panel
   btnToggleUI?.addEventListener('click', ()=> toggleMonitor());
@@ -322,6 +336,7 @@ function initUI(){
 
   // Atajos
   window.addEventListener('keydown', e=>{
+    if(e.target.closest?.('input, select, textarea, [contenteditable]')) return;
     const k=e.key.toLowerCase();
     if(k==='m') toggleMonitor();
     if(k==='f') toggleFullscreen();
@@ -331,21 +346,61 @@ function initUI(){
 }
 
 /* ===== Carga/render ===== */
-let dataTimer=null;
-let lastGrupos=[], lastNow=new Date();
-async function cargarYRender(){
-  const dNow = nowDate();
-  lastNow = dNow;
-  setLastRefresh(new Date());
-  const dISO = isoDate(dNow);
-  const grupos = await leerGruposActivosPara(dISO);
-  lastGrupos = grupos;
+let lastGrupos = [];
+let lastNow = null;
+let requestId = 0;
+let loading = false;
 
-  if(!filtroDestino.options || filtroDestino.options.length<=1) buildDestinos(grupos);
-  buildActivityOptions(grupos, dISO); // opciones multiselect
-  render(grupos, dNow);
+function renderCached(){
+  if(lastNow) render(lastGrupos, lastNow);
 }
-function startAutoRefresh(){ if(dataTimer) clearInterval(dataTimer); dataTimer = setInterval(()=>cargarYRender().catch(console.error), AUTO_REFRESH_MS); }
+
+async function cargarYRender(){
+  const id = ++requestId;
+  const dNow = nowDate();
+  const date = isoDate(dNow);
+  loading = true;
+  setStatus('Actualizando…');
+
+  try {
+    const grupos = await leerGruposActivosPara(date);
+    if(id !== requestId) return;
+    buildDestinos(grupos);
+    buildActivityOptions(grupos, date);
+    render(grupos, dNow);
+    lastGrupos = grupos;
+    lastNow = dNow;
+    setStatus(`Actualizado: ${fmtFechaHumana(new Date())}`);
+  } catch(error) {
+    if(id !== requestId) return;
+    console.error('Error al cargar En vivo', error);
+    const message = document.createElement('p');
+    message.className = 'notice error';
+    message.setAttribute('role', 'alert');
+    const denied = ['permission-denied', 'unauthenticated'].includes(error.code);
+    message.textContent = denied
+      ? 'Firestore denegó la lectura de grupos. Abre En vivo con una cuenta autorizada.'
+      : 'No se pudieron cargar los grupos. Pulsa Actualizar para reintentar. El detalle del error está en la consola.';
+    lastNow = null;
+    lastGrupos = [];
+    cont.replaceChildren(message);
+    applyAutoMode();
+    setStatus('Error de carga');
+  } finally {
+    if(id === requestId) loading = false;
+  }
+}
+
+function updateClock(){
+  if(loading || !lastNow || state.forceNowIso) return;
+  const current = nowDate();
+  if(isoDate(current) !== isoDate(lastNow)){
+    cargarYRender();
+  } else if(Math.floor(+current / 60_000) !== Math.floor(+lastNow / 60_000)){
+    lastNow = current;
+    renderCached();
+  }
+}
 
 /* ===== Monitor: CAROUSEL / SCROLL (loop robusto) ===== */
 let carouselTimer=null, scrollTimer=null, pausedUntil=0, currentDestinoIndex=0;
@@ -364,7 +419,7 @@ function showOnlyDestino(idx){
       b.classList.remove('is-hidden'); requestAnimationFrame(()=>b.classList.remove('fade-out'));
       b.scrollIntoView({ behavior:'instant', block:'start' });
     } else {
-      b.classList.add('fade-out'); setTimeout(()=>b.classList.add('is-hidden'), 300);
+      b.classList.add('fade-out'); setTimeout(()=>{ if(b.classList.contains('fade-out')) b.classList.add('is-hidden'); }, 300);
     }
   });
 }
@@ -378,7 +433,7 @@ function startCarousel(){
   stopScroll(); stopCarousel();
   if(!allDestBlocks().length) return;
   showOnlyDestino(currentDestinoIndex || 0);
-  scheduleCarouselNext();
+  carouselTimer = setTimeout(scheduleCarouselNext, secsForCarousel()*1000);
 }
 
 function startScroll(){
@@ -412,9 +467,6 @@ function applyAutoMode(){
 
 /* ===== Boot ===== */
 initUI();
-cargarYRender()
-  .then(()=>{ startAutoRefresh(); applyAutoMode(); })
-  .catch(err=>{
-    console.error('Error inicial:', err);
-    cont.innerHTML = `<div class="pill">Error cargando datos.</div>`;
-  });
+cargarYRender();
+setInterval(() => { if(!loading) cargarYRender(); }, AUTO_REFRESH_MS);
+setInterval(updateClock, CLOCK_REFRESH_MS);
