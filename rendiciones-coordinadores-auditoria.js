@@ -398,19 +398,30 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, viaje
 
       const documentos = seccion('Documentos del coordinador');
       const filaDocumento = tabla(documentos,['Documento','Respaldo','Monto','Estado','Acciones']);
-      for (const [moneda,titulo] of [['CLP','Transferencia de devolución CLP'],['USD','Constancia de devolución USD']]) {
+      for (const [moneda,titulo] of [['CLP','Transferencia de devolución CLP'],['USD','Foto de billetes USD']]) {
         const actual = docs[moneda] || {};
         const origen = ficha.devolucionesPortal?.find(x=>x.moneda===moneda);
         const respaldo = actual.noAplica ? '' : actual.respaldo || origen?.respaldo;
         const historico = !actual.noAplica && !respaldo && ficha.devolucionesHistoricas?.[moneda];
-        const valor = actual.noAplica ? null : actual.monto ?? origen?.monto;
-        const importe = nodo('div',valor == null ? 'Sin monto informado' : moneda+' '+numero.format(valor));
+        const esperado = ficha.devolucionEsperada?.[moneda];
+        const verificado = actual.revisado
+          ? (actual.noAplica ? 0 : Number(actual.monto || 0)) : null;
+        const formato = valor => moneda + ' ' + numero.format(valor);
+        const importe = nodo('div');
+        importe.append(nodo('div', esperado == null ? 'Saldo del cierre sin informar' : 'Saldo del cierre: ' + formato(esperado)));
+        if (origen?.monto != null) importe.append(nodo('div', 'Informado por el coordinador: ' + formato(origen.monto)));
+        if (!actual.revisado && actual.monto != null) importe.append(nodo('div', 'Ingresado en Auditoría: ' + formato(actual.monto)));
+        if (verificado != null) {
+          importe.append(nodo('div', 'Verificado: ' + formato(verificado)));
+          if (esperado != null) importe.append(nodo('div',
+            'Saldo del cierre sin devolver: ' + formato(Math.max(0, esperado - verificado))));
+        }
         if (!actual.noAplica && moneda==='USD' && actual.tipoCambio) {
           importe.append(nodo('div',numero.format(actual.tipoCambio)+' CLP por USD'));
         }
         const estado = actual.noAplica ? 'No hubo devolución'+(actual.revisado?' · Revisado':' · Por revisar') :
           actual.revisado ? 'Revisado' : historico ? 'Histórico por asociar' :
-          respaldo && !valor ? 'Monto por verificar' : respaldo ? 'Por revisar' : 'Sin respaldo localizado';
+          respaldo && !(actual.monto ?? origen?.monto) ? 'Monto por verificar' : respaldo ? 'Por revisar' : 'Sin respaldo localizado';
         const acciones = nodo('div','','ren-acciones');
         controlesDocumento(moneda,actual,origen,acciones);
         filaDocumento(titulo,respaldo ? archivoGuardado(moneda,respaldo) :
@@ -447,7 +458,7 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, viaje
       for (const [concepto,valor] of [
         ['Líquido de boleta',cb.liquido || 0],['Abonos recibidos',abono],['Gastos aprobados',gasto],
         ['Ajustes de gastos',ajustes],['Devoluciones verificadas',devuelto],
-        [saldo>0?'Saldo a favor de Rai Trai':saldo<0?'Saldo a favor del coordinador':'Saldo cuadrado',Math.abs(saldo)],
+        [saldo>0?'Saldo a descontar del pago':saldo<0?'Saldo a favor del coordinador':'Saldo cuadrado',Math.abs(saldo)],
         ['Cargo de equipamiento',cargos]
       ]) fila(concepto,clp(valor));
       if (pagado) pago.append(nodo('p','Pago registrado · '+clp(aprobado.neto),'ren-total'));
