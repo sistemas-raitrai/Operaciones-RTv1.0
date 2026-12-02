@@ -450,7 +450,7 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
       fila('Líquido de boleta',clp(cb.liquido || 0));
       fila('Saldo CLP (positivo a favor de Rai Trai)',clp(saldo('CLP')));
       fila('Saldo USD (positivo a favor de Rai Trai)','USD '+numero.format(saldo('USD')));
-      fila('Proyección CLP antes de revisión de pago',clp(Number(cb.liquido || 0)-saldo('CLP')));
+      fila('Proyección CLP antes de revisión de pago',clp(Number(bruto || 0)-saldo('CLP')));
       if (aprobado?.pago) pago.append(nodo('p','Pago registrado · '+clp(aprobado.pago.monto),'ren-total'));
       else if (aprobado?.lotePagoId) pago.append(nodo('p','Incluido en lote bancario','ren-total'));
       else if (aprobacionVigente) pago.append(nodo('p','Rendición finalizada · disponible en Control Coordinadores','ren-total'));
