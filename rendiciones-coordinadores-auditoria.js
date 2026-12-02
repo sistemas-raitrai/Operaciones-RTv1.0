@@ -46,7 +46,7 @@ function tabla(contenedor, encabezados) {
   };
 }
 
-export function instalarAuditoriaRendicion({auth, seleccionar, categorias, guardarCategoria, actualizarActa}) {
+export function instalarAuditoriaRendicion({auth, seleccionar, categorias, viajesDelCoord, actualizarActa}) {
   let grupo = '';
   let preferencia = '';
   let generacion = 0;
@@ -147,8 +147,6 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, guard
       }
     }
 
-    let borrador = null;
-
     function pintar(ficha,huella,aprobado,puedeResolverCargo,seleccion) {
       const seccion = titulo => {
         const s = nodo('section','','ren-seccion');
@@ -166,65 +164,86 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, guard
       if (sinTasa.length) problemas.push(sinTasa.length+' movimientos sin tipo de cambio');
       if (materialPendiente.length) problemas.push(materialPendiente.length+' líneas de equipamiento pendientes');
       if (ficha.pax === null) problemas.push('pasajeros efectivos pendientes');
-      if (ficha.contrato.estado !== 'vigente') problemas.push('bruto contractual pendiente');
-      if (!ficha.boleta) problemas.push('boleta individual pendiente');
+      const docs = ficha.documentos || {};
+      if (!['vigente','no_aplica'].includes(ficha.contrato.estado)) problemas.push('bruto contractual pendiente');
+      if (ficha.contrato.estado==='no_aplica' && !docs.boleta?.brutoAcordado) problemas.push('honorarios brutos pendientes');
+      if (!docs.boleta?.revisado || !ficha.boleta) problemas.push('boleta por revisar');
+      for (const moneda of ['CLP','USD']) if (!docs[moneda]?.revisado) problemas.push('devolución '+moneda+' por revisar');
       if (!ficha.cerrado) problemas.push('cierre individual pendiente');
 
       const resumen = seccion(ficha.nombre+' · '+ficha.nombreGrupo+' · '+grupoId);
       resumen.append(nodo('p',(ficha.pax ?? 'Sin datos de')+' pasajeros efectivos'));
-      if (pagado) resumen.append(nodo('p','Pago registrado · '+clp(aprobado.neto),'ren-total'));
-      else if (aprobado?.huella === huella) resumen.append(nodo('p','Monto aprobado a pagar · '+clp(aprobado.neto),'ren-total'));
-      else if (problemas.length) resumen.append(nodo('p','Pendiente: '+problemas.join(' · '),'ren-alerta'));
+      if (!pagado && problemas.length) resumen.append(nodo('p','Pendiente: '+problemas.join(' · '),'ren-alerta'));
       const cambiar = async (accion,payload) => {
         await api(accion,{...seleccion,huella,...payload});
         if (grupo === grupoId && select.value === seleccion.coordinadorId) await cargar(true);
       };
 
-      const gastos = seccion('Gastos declarados · '+ficha.gastos.length);
-      const gastoFila = tabla(gastos,['Fecha','Gasto','Autor','Declarado','Monto a aprobar','Tipo de cambio','Equivalente CLP','Categoría','Estado y acciones','Comprobante']);
+      let editorActivo = null;
+      function abrirEditor(editor) {
+        if (editorActivo && editorActivo!==editor) editorActivo.hidden = true;
+        editorActivo = editor;
+        editor.hidden = false;
+        editor.querySelector('input:not([type=checkbox]),select')?.focus();
+      }
+      function editarEnFila(acciones,editor) {
+        editor.hidden = true;
+        acciones.append(boton('Editar',()=>abrirEditor(editor)),editor);
+        editor.append(boton('Cancelar',()=>{editor.hidden=true;}));
+      }
+
+      const gastos = seccion('Gastos y abonos del viaje');
+      const hayCambio = ficha.gastos.some(g=>g.moneda!=='CLP');
+      const gastoFila = tabla(gastos,['Fecha','Gasto','Autor','Declarado','Aprobado',
+        ...(hayCambio?['Tipo de cambio']:[]),'Equivalente CLP','Categoría','Estado y acciones','Comprobante']);
       for (const g of ficha.gastos) {
-        const importe = campo('Monto '+g.moneda,g.aprobado ? g.monto : g.declarado);
-        const tipo = campo('CLP por '+g.moneda,g.tipoCambio);
-        const eq = nodo('span');
-        const calcular = () => {
-          const factor = g.moneda==='CLP' ? 1 : Number(tipo.input.value);
-          eq.textContent = factor > 0 ? clp(Math.round(Number(importe.input.value)*factor)) : 'Pendiente';
-        };
-        importe.input.oninput = tipo.input.oninput = calcular;
-        calcular();
-        const acciones = nodo('div');
+        const acciones = nodo('div','','ren-acciones');
         const excluido = g.anulado || g.rechazado;
         acciones.append(nodo('div',g.anulado ? 'Anulado · '+g.motivo :
           g.rechazado ? 'Rechazado en Portal · Excluido' : g.aprobado ? 'Aprobado' : 'Pendiente'));
-        if (!pagado && !excluido) acciones.append(
-          boton(g.aprobado?'Guardar ajuste':'Aprobar',() => {
-            if (!importe.input.value || !importe.input.checkValidity()) throw new Error('Indica el monto aprobado.');
-            return cambiar('rendicionGastoGuardar',{movimientoId:g.id,monto:importe.input.value,tipoCambio:tipo.input.value});
-          }),
-          boton('Anular',() => {
+        if (!pagado && !excluido) {
+          const editor = nodo('div','','ren-edicion');
+          const importe = campo('Monto '+g.moneda,g.aprobado ? g.monto : g.declarado);
+          const factor = campo('CLP por '+g.moneda,g.tipoCambio);
+          const categoria = nodo('select');
+          categoria.setAttribute('aria-label','Categoría del gasto');
+          categoria.append(...[...new Set([...(categorias || []),g.categoria])].filter(Boolean)
+            .map(x=>new Option(x,x,x===g.categoria,x===g.categoria)));
+          const etiquetaCategoria = nodo('label','Categoría');
+          etiquetaCategoria.append(categoria);
+          const eq = nodo('span');
+          const calcular = () => {
+            const tasa = g.moneda==='CLP'?1:Number(factor.input.value);
+            eq.textContent = tasa>0 ? clp(Math.round(Number(importe.input.value)*tasa)) : 'Tipo de cambio pendiente';
+          };
+          importe.input.oninput = factor.input.oninput = calcular;
+          calcular();
+          const guardar = (valor,tipoCambio,nuevaCategoria) => cambiar('rendicionGastoGuardar',{
+            movimientoId:g.id,monto:valor,tipoCambio,categoria:nuevaCategoria
+          });
+          if (!g.aprobado && (g.moneda==='CLP' || g.tipoCambio)) {
+            acciones.append(boton('Aprobar',()=>guardar(g.declarado,g.tipoCambio,g.categoria)));
+          }
+          editarEnFila(acciones,editor);
+          editor.append(importe.wrap,...(g.moneda==='CLP'?[]:[factor.wrap]),etiquetaCategoria,eq,
+            boton(g.aprobado?'Guardar ajuste':'Guardar y aprobar',()=>{
+              if (!importe.input.value || !importe.input.checkValidity()) throw new Error('Indica el monto aprobado.');
+              return guardar(importe.input.value,factor.input.value,categoria.value);
+            }));
+          const mas = nodo('details');
+          mas.append(nodo('summary','Más acciones'),boton('Anular',()=>{
             const motivo = prompt('Motivo de anulación del gasto');
             if (motivo?.trim()) return cambiar('rendicionGastoGuardar',{movimientoId:g.id,anular:true,motivo});
-          })
-        );
-        const editable = !pagado && !excluido;
-        const categoria = nodo('select');
-        categoria.setAttribute('aria-label','Categoría del gasto '+g.asunto);
-        const opciones = [...new Set([...(categorias || []),g.categoria])].filter(Boolean);
-        categoria.append(...opciones.map(x => new Option(x,x,x===g.categoria,x===g.categoria)));
-        categoria.disabled = pagado || excluido;
-        categoria.onchange = async () => {
-          try {
-            await guardarCategoria(seleccion,g,categoria.value);
-            await cargar();
-          } catch (error) { aviso.textContent = error.message; categoria.value = g.categoria; }
-        };
+          }));
+          acciones.append(mas);
+        }
         const fecha = g.fecha ? new Date(g.fecha).toLocaleDateString('es-CL',{timeZone:'America/Santiago'}) : '—';
-        gastoFila(fecha,g.asunto,g.autor,g.moneda+' '+numero.format(g.declarado),editable?importe.wrap:g.aprobado?numero.format(g.monto):'—',
-          g.moneda==='CLP'?'—':editable?tipo.wrap:g.tipoCambio?numero.format(g.tipoCambio):'—',
-          excluido?'—':eq,categoria,acciones,enlace('Ver',g.comprobante));
+        gastoFila(fecha,g.asunto,g.autor,nodo('span',g.moneda+' '+numero.format(g.declarado),'ren-importe'),
+          g.aprobado?numero.format(g.monto):'—',...(hayCambio?[g.moneda==='CLP'?'—':g.tipoCambio?numero.format(g.tipoCambio):'Pendiente']:[]),
+          excluido||g.equivalenteCLP===null?'—':clp(g.equivalenteCLP),g.categoria,acciones,enlace('Ver',g.comprobante));
       }
-      if (!ficha.gastos.length) gastos.append(nodo('p','Sin gastos registrados para este coordinador y viaje.'));
-
+      if (!ficha.gastos.length) gastos.append(nodo('p','Sin gastos registrados.'));
+      if (extras && !pagado) { extras.hidden = false; gastos.append(extras); }
       const abonos = seccion('Abonos');
       const abonoFila = tabla(abonos,['Concepto','Monto original','Tipo de cambio','Equivalente CLP','Acción']);
       for (const a of [...ficha.abonos,...ficha.sinAsignar.map(x=>({...x,sinAsignar:true})),...(ficha.abonosPendientes || [])]) {
@@ -249,6 +268,90 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, guard
       }
       if (!ficha.abonos.length && !ficha.sinAsignar.length && !ficha.abonosPendientes?.length) abonos.append(nodo('p','Sin abonos registrados.'));
 
+      function archivoGuardado(tipo,respaldo) {
+        if (!respaldo?.startsWith('privado:')) return enlace('Ver respaldo',respaldo);
+        return boton('Abrir respaldo',async ()=>{
+          const {base64,mime} = await api('rendicionArchivoLeer',{...seleccion,tipo});
+          const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(base64),x=>x.charCodeAt(0))],{type:mime}));
+          const a = nodo('a');
+          a.href = url;
+          a.download = tipo+(mime==='application/pdf'?'.pdf':'.'+mime.split('/').pop());
+          a.click();
+          setTimeout(()=>URL.revokeObjectURL(url),60000);
+        });
+      }
+      async function leerArchivo(input) {
+        const archivo = input.files[0];
+        if (!archivo) return undefined;
+        if (archivo.size>5*1024*1024) throw new Error('El respaldo debe pesar hasta 5 MB.');
+        const base64 = await new Promise((resolve,reject)=>{
+          const reader = new FileReader();
+          reader.onload = ()=>resolve(String(reader.result).split(',')[1]);
+          reader.onerror = ()=>reject(new Error('No se pudo leer el archivo.'));
+          reader.readAsDataURL(archivo);
+        });
+        return {base64,mime:archivo.type,nombre:archivo.name};
+      }
+      function controlesDocumento(tipo,actual,origen,acciones) {
+        if (pagado) return;
+        const editor = nodo('div','','ren-edicion');
+        const archivo = nodo('input');
+        archivo.type = 'file';
+        archivo.accept = 'application/pdf,image/jpeg,image/png,image/webp';
+        const etiqueta = nodo('label','Adjuntar o reemplazar respaldo');
+        etiqueta.append(archivo);
+        const payload = {tipo,noAplica:actual.noAplica===true};
+        const valores = new Map();
+        const add = (clave,label,valor) => {
+          const f = campo(label,valor);
+          valores.set(clave,f.input);
+          editor.append(f.wrap);
+        };
+        let historico;
+        if (tipo==='boleta') {
+          if (ficha.contrato.estado==='no_aplica') add('brutoAcordado','Honorarios brutos acordados CLP',actual.brutoAcordado ?? ficha.brutoSugerido);
+          add('bruto','Bruto constatado CLP',actual.bruto ?? ficha.contrato.totalBruto ?? ficha.brutoSugerido);
+          add('liquido','Líquido constatado CLP',actual.liquido);
+        } else {
+          add('monto','Monto real '+tipo,actual.monto ?? origen?.monto);
+          if (tipo==='USD') add('tipoCambio','CLP por USD',actual.tipoCambio);
+        }
+        const respaldoHistorico = tipo==='boleta' ? (!ficha.boleta && ficha.boletaGrupal) :
+          (!actual.respaldo && !origen?.respaldo && ficha.devolucionesHistoricas?.[tipo]);
+        if (respaldoHistorico) {
+          historico = nodo('input');
+          historico.type = 'checkbox';
+          const label = nodo('label','Asociar el respaldo histórico a este coordinador');
+          label.append(historico);
+          editor.append(label,enlace('Ver respaldo histórico',respaldoHistorico));
+        }
+        editarEnFila(acciones,editor);
+        editor.append(etiqueta,boton('Guardar',async()=>{
+          await cambiar('rendicionDocumentoGuardar',{tipo,archivo:await leerArchivo(archivo),
+            usarHistorica:historico?.checked || false,
+            ...Object.fromEntries([...valores].map(([clave,input])=>[clave,input.value]))});
+        }));
+        if (tipo!=='boleta' && !actual.noAplica) acciones.append(boton('No hubo devolución',()=>{
+          if (confirm('¿Confirmas que no hubo devolución en '+tipo+'?')) return cambiar('rendicionDocumentoGuardar',{tipo,noAplica:true});
+        }));
+        if (!actual.revisado && (actual.respaldo || actual.noAplica)) acciones.append(boton('Marcar revisado',()=>
+          cambiar('rendicionDocumentoGuardar',{...actual,...payload,respaldo:undefined,revisado:true})));
+      }
+      const dev = seccion('Devoluciones de dinero');
+      const filaDev = tabla(dev,['Moneda','Respaldo','Monto real','Tipo de cambio','Estado','Acciones']);
+      for (const moneda of ['CLP','USD']) {
+        const actual = docs[moneda] || {};
+        const origen = ficha.devolucionesPortal?.find(x=>x.moneda===moneda);
+        const respaldo = actual.noAplica?'':actual.respaldo || origen?.respaldo;
+        const valor = actual.noAplica?null:actual.monto ?? origen?.monto;
+        const estado = actual.noAplica ? 'No aplica'+(actual.revisado?'':' · Por revisar') :
+          actual.revisado ? 'Revisado' : respaldo && !valor ? 'Monto por verificar' : respaldo ? 'Por revisar' : 'Sin registro · Por revisar';
+        const acciones = nodo('div','','ren-acciones');
+        controlesDocumento(moneda,actual,origen,acciones);
+        filaDev(moneda,archivoGuardado(moneda,respaldo),valor ? numero.format(valor) : '—',
+          moneda==='USD' && actual.tipoCambio?numero.format(actual.tipoCambio):'—',estado,acciones);
+      }
+
       const equipo = seccion('Equipamiento');
       if (!ficha.material.length) equipo.append(nodo('p','Sin registro de equipamiento para este viaje.'));
       if (materialPendiente.length && !puedeResolverCargo && !pagado) equipo.append(nodo('p','Para decidir cargos, activa Administración en Control Coordinadores en este sitio o ingresa como Sistemas.'));
@@ -262,11 +365,34 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, guard
         detalle.open = items.some(x=>x.pendiente || x.cargo || x.faltante);
         detalle.append(nodo('summary','Folio '+folio+' · '+items.filter(x=>x.pendiente).length+' pendientes'));
         equipo.append(detalle);
+        const disponibles = items.filter(x=>x.pendiente && x.disponible && !x.transferido && !x.cargo && !x.faltante && !x.rechazado && !x.observado);
+        const destinos = (viajesDelCoord?.(seleccion.coordinadorId) || []).filter(v=>v.id!==grupoId && v.inicio>ficha.fechaViaje);
+        if (disponibles.length && destinos.length && puedeResolverCargo && !pagado) {
+          const acciones = nodo('div');
+          const editor = nodo('div','','ren-edicion');
+          const elegir = nodo('select');
+          elegir.setAttribute('aria-label','Viaje siguiente');
+          elegir.append(new Option('Selecciona viaje siguiente',''),...destinos.map(v=>new Option(v.nombre+' · '+v.id,v.id)));
+          const checks = disponibles.map(x=>{
+            const check = nodo('input'); check.type = 'checkbox'; check.value = String(x.indice);
+            const label = nodo('label',x.articulo+' · '+x.disponible);
+            label.append(check); editor.append(label);
+            return check;
+          });
+          editarEnFila(acciones,editor);
+          acciones.firstElementChild.textContent = 'Continúa en otro viaje';
+          editor.prepend(elegir);
+          editor.append(boton('Marcar todos',()=>{checks.forEach(x=>x.checked=true);}),
+            boton('Confirmar continuidad',()=>cambiar('rendicionContinuidad',{folio,destino:elegir.value,
+              lineas:checks.filter(x=>x.checked).map(x=>Number(x.value))})));
+          detalle.append(acciones);
+        }
         const equipoFila = tabla(detalle,['Artículo','Devuelto','Traspasado','Faltante / daño','Cargo']);
         for (const x of items) {
           const cargo = nodo('div',x.pendiente ? (x.porClasificar ? 'Devolución por clasificar' : x.maxCargo ? 'Pendiente de decisión de cobro' : 'Devolución pendiente de revisar') :
-            x.transferido===x.unidades ? 'Continuidad · $0' :
+            x.transferido>0 && x.transferido+x.devuelto>=x.unidades ? 'En custodia · $0' :
             x.estadoCargo === 'descartado' ? 'No cobrar · $0' : clp(x.cargo));
+          if (x.destinos?.length) cargo.append(nodo('div','Continúa en '+[...new Set(x.destinos)].join(', ')));
           if (x.motivo) cargo.append(nodo('div',x.motivo));
           if ((x.maxCargo > 0 || x.porClasificar > 0) && x.revision && puedeResolverCargo && !pagado) {
             const guardar = cobrar => {
@@ -285,76 +411,49 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, guard
         }
       }
 
-      const cierre = seccion('Boleta y aprobación');
-      cierre.append(nodo('p','Bruto del contrato: '+(ficha.contrato.totalBruto ? clp(ficha.contrato.totalBruto) : 'Pendiente')));
-      if (pagado) cierre.append(enlace('Abrir boleta individual',ficha.boleta));
-      if (!ficha.boleta && ficha.boletaGrupal) cierre.append(nodo('p','Hay una boleta grupal histórica.'),enlace('Ver respaldo histórico',ficha.boletaGrupal));
+      const cierre = seccion('Honorarios y boleta');
+      const filaBoleta = tabla(cierre,['Contrato','Respaldo','Bruto acordado','Bruto boleta','Líquido','Estado','Acciones']);
+      const cb = docs.boleta || {};
+      const bruto = ficha.contrato.estado==='no_aplica' ? cb.brutoAcordado : ficha.contrato.totalBruto;
+      const accionesBoleta = nodo('div','','ren-acciones');
+      controlesDocumento('boleta',cb,null,accionesBoleta);
+      const respaldo = ficha.boleta ? archivoGuardado('boleta',ficha.boleta) :
+        ficha.boletaGrupal ? enlace('Ver respaldo histórico',ficha.boletaGrupal) : 'Sin respaldo';
+      filaBoleta(ficha.contrato.estado==='no_aplica'?'No aplica':ficha.contrato.estado==='vigente'?'Firmado':'Pendiente',
+        respaldo,bruto?clp(bruto):ficha.brutoSugerido?'Sugerido '+clp(ficha.brutoSugerido):'—',
+        cb.bruto?clp(cb.bruto):'—',cb.liquido?clp(cb.liquido):'—',cb.revisado?'Revisada':'Por revisar',accionesBoleta);
       if (ficha.contrato.motivo) cierre.append(nodo('p',ficha.contrato.motivo,'ren-alerta'));
-      if (extras && !pagado) { extras.hidden = false; cierre.append(extras); }
-      if (pagado) return;
-      if (aprobado) cierre.append(nodo('p',aprobado.huella===huella ? 'Rendición aprobada por '+aprobado.aprobadoPor : 'Datos modificados. Requiere nueva aprobación.'));
-      const clave = grupoId+'|'+seleccion.coordinadorId;
-      if (borrador?.clave !== clave) borrador = {clave,bruto:aprobado?.bruto ?? ficha.contrato.totalBruto ?? '',liquido:aprobado?.liquido ?? '',
-        devoluciones:Array.isArray(aprobado?.devoluciones) ? aprobado.devoluciones.map(x=>({...x})) :
-          ['CLP','USD'].flatMap(moneda => {
-            const monto = aprobado?.devoluciones?.[moneda] || ficha.docsOk?.['montoDevuelto'+moneda];
-            const registro = ficha.devolucionesPortal?.find(x=>x.moneda===moneda);
-            const respaldo = registro?.respaldo || (moneda==='CLP'?ficha.transfer:ficha.cashUsd);
-            return registro || monto ? [{moneda,monto:registro?.monto ?? monto ?? '',tipoCambio:moneda==='CLP'?1:'',
-              respaldo,desdePortal:Boolean(registro)}] : [];
-          })};
-      const bruto = campo('Bruto constatado en la boleta',borrador.bruto);
-      const liquido = campo('Líquido constatado en la boleta',borrador.liquido);
-      const campos = nodo('div','','ren-campos');
-      campos.append(bruto.wrap,liquido.wrap);
-      cierre.append(campos);
-      const dev = nodo('div');
-      const total = nodo('p','','ren-total');
+
+      const pago = seccion('Monto a pagar');
       const suma = xs => xs.reduce((n,x)=>n+(x.equivalenteCLP ?? 0),0);
-      function calcularTotal() {
-        const gasto = suma(ficha.gastos.filter(x=>x.aprobado));
-        const abono = suma(ficha.abonos);
-        const cargos = ficha.material.reduce((n,x)=>n+x.cargo,0);
-        const ajustes = ficha.descuentos.reduce((n,x)=>n+x.monto,0);
-        const devuelto = borrador.devoluciones.reduce((n,x)=>n+Math.round(Number(x.monto || 0)*(x.moneda==='CLP'?1:Number(x.tipoCambio || 0))),0);
-        const saldo = abono-gasto-devuelto+ajustes;
-        const neto = Number(liquido.input.value || 0)-saldo-cargos;
-        total.textContent = 'Gastos aprobados '+clp(gasto)+' · Abonos '+clp(abono)+' · Devoluciones '+clp(devuelto)+
-          ' · Ajustes '+clp(ajustes)+' · '+(problemas.length?'Saldo parcial ':'Saldo de rendición ')+clp(Math.abs(saldo))+
-          (saldo>0?' a favor de Rai Trai':saldo<0?' a favor del coordinador':' · cuadrado')+' · Equipamiento '+clp(cargos)+
-          (problemas.length || !liquido.input.value ? ' · Pago pendiente' : ' · Monto estimado a pagar '+clp(neto));
+      const gasto = suma(ficha.gastos.filter(x=>x.aprobado));
+      const abono = suma(ficha.abonos);
+      const cargos = ficha.material.reduce((n,x)=>n+x.cargo,0);
+      const ajustes = ficha.descuentos.reduce((n,x)=>n+x.monto,0);
+      const devuelto = ['CLP','USD'].reduce((n,m)=>{
+        const x = docs[m];
+        return n + (x?.revisado && !x.noAplica ? Math.round(x.monto*x.tipoCambio) : 0);
+      },0);
+      const saldo = abono-gasto-devuelto+ajustes;
+      const neto = Number(cb.liquido || 0)-saldo-cargos;
+      const fila = tabla(pago,['Concepto','Monto CLP']);
+      for (const [concepto,valor] of [
+        ['Líquido de boleta',cb.liquido || 0],['Abonos recibidos',abono],['Gastos aprobados',gasto],
+        ['Ajustes de gastos',ajustes],['Devoluciones verificadas',devuelto],
+        [saldo>0?'Saldo a favor de Rai Trai':saldo<0?'Saldo a favor del coordinador':'Saldo cuadrado',Math.abs(saldo)],
+        ['Cargo de equipamiento',cargos]
+      ]) fila(concepto,clp(valor));
+      if (pagado) pago.append(nodo('p','Pago registrado · '+clp(aprobado.neto),'ren-total'));
+      else if (aprobado?.huella === huella) pago.append(nodo('p','Monto aprobado a pagar · '+clp(aprobado.neto),'ren-total'));
+      else {
+        const listo = !problemas.length && bruto>0 && cb.bruto===bruto && cb.liquido>0 && cb.liquido<=bruto && neto>=0;
+        pago.append(nodo('p',listo?'Monto a pagar · '+clp(neto):'Monto a pagar pendiente de revisión','ren-total'));
+        if (!listo && problemas.length) pago.append(nodo('p',problemas.join(' · '),'ren-alerta'));
+        if (!listo && !problemas.length) pago.append(nodo('p','Verifica el bruto, el líquido y el saldo final.','ren-alerta'));
+        if (listo) pago.append(boton('Aprobar monto a pagar',async()=>{
+          if (confirm('¿Aprobar el pago de '+clp(neto)+'?')) await cambiar('rendicionAprobar',{});
+        }));
       }
-      function pintarDevoluciones() {
-        dev.replaceChildren(nodo('h4','Devoluciones de dinero'));
-        borrador.devoluciones.forEach((x,i) => {
-          const fila = nodo('div','','ren-campos');
-          if (x.desdePortal) fila.append(nodo('span',x.monto ? 'Informado en el Portal' : 'Monto por verificar'));
-          if (x.respaldo) fila.append(enlace('Ver comprobante',x.respaldo));
-          for (const [prop,label] of [['moneda','Moneda'],['monto','Monto'],['tipoCambio','CLP por unidad'],['respaldo','Comprobante o referencia']]) {
-            const f = campo(label,x[prop],prop==='monto'||prop==='tipoCambio');
-            if (prop === 'tipoCambio') {
-              f.wrap.hidden = x.moneda === 'CLP';
-              f.wrap.dataset.tasa = '';
-            }
-            f.input.oninput = () => { x[prop] = prop==='moneda'?f.input.value.toUpperCase().trim():f.input.value;
-              if (prop === 'moneda') fila.querySelector('[data-tasa]')?.toggleAttribute('hidden',x.moneda==='CLP');
-              calcularTotal(); };
-            fila.append(f.wrap);
-          }
-          fila.append(boton('Quitar devolución',()=>{borrador.devoluciones.splice(i,1);pintarDevoluciones();}));
-          dev.append(fila);
-        });
-        dev.append(boton('Agregar devolución',()=>{borrador.devoluciones.push({moneda:'CLP',monto:'',tipoCambio:1,respaldo:''});pintarDevoluciones();}));
-        calcularTotal();
-      }
-      bruto.input.oninput=()=>{borrador.bruto=bruto.input.value;};
-      liquido.input.oninput=()=>{borrador.liquido=liquido.input.value; calcularTotal();};
-      cierre.append(dev,total);
-      pintarDevoluciones();
-      if (!problemas.length) cierre.append(boton('Aprobar monto a pagar',async () => {
-        if (!confirm('¿Confirmas la revisión y el monto a pagar en CLP?')) return;
-        await cambiar('rendicionAprobar',{brutoBoleta:bruto.input.value,liquido:liquido.input.value,devoluciones:borrador.devoluciones});
-      }));
     }
     try { await personas(); } catch (error) { if (grupo===grupoId) aviso.textContent=error.message; }
   };
