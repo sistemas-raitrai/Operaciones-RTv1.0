@@ -137,32 +137,31 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, viaje
       try {
         if (sincronizar) await seleccionar?.(seleccion.coordinadorId);
         if (!seleccion.coordinadorId || turno !== generacion) return;
-        const {ficha,huella,aprobado,puedeResolverCargo} = await api('rendicionConsultar',seleccion);
+        const {ficha,huella,aprobado,puedeResolverCargo,aprobacionVigente} = await api('rendicionConsultar',seleccion);
         if (turno !== generacion || grupoId !== grupo) return;
-        actualizarActa?.({ficha, aprobado:aprobado?.pago || aprobado?.huella === huella ? aprobado : null});
-        pintar(ficha,huella,aprobado,puedeResolverCargo,seleccion);
+        actualizarActa?.({ficha, aprobado:aprobado?.pago || aprobado?.lotePagoId || aprobacionVigente ? aprobado : null});
+        pintar(ficha,huella,aprobado,puedeResolverCargo,seleccion,aprobacionVigente);
         imprimir.hidden = false;
       } catch (error) {
         if (turno === generacion) aviso.textContent = error.message;
       }
     }
 
-    function pintar(ficha,huella,aprobado,puedeResolverCargo,seleccion) {
+    function pintar(ficha,huella,aprobado,puedeResolverCargo,seleccion,aprobacionVigente) {
       const seccion = titulo => {
         const s = nodo('section','','ren-seccion');
         s.append(nodo('h3',titulo));
         contenido.append(s);
         return s;
       };
-      const pagado = Boolean(aprobado?.pago);
+      const pagado = Boolean(aprobado?.pago || aprobado?.lotePagoId);
       const pendientes = ficha.gastos.filter(g=>!g.aprobado && !g.anulado && !g.rechazado);
       const materialPendiente = ficha.material.filter(x=>x.pendiente);
-      const sinTasa = [...ficha.abonos,...ficha.gastos.filter(x=>x.aprobado)].filter(x=>x.equivalenteCLP === null);
+      const sinTasa = [...ficha.abonos,...ficha.gastos.filter(x=>x.aprobado)].filter(x=>x.moneda !== 'USD' && x.equivalenteCLP === null);
       const problemas = [];
       if (pendientes.length) problemas.push(pendientes.length+' gastos por revisar');
       if (ficha.sinAsignar.length) problemas.push(ficha.sinAsignar.length+' abonos por asignar');
       if (sinTasa.length) problemas.push(sinTasa.length+' movimientos sin tipo de cambio');
-      if (materialPendiente.length) problemas.push(materialPendiente.length+' líneas de equipamiento pendientes');
       if (ficha.pax === null) problemas.push('pasajeros efectivos pendientes');
       const docs = ficha.documentos || {};
       if (!['vigente','no_aplica'].includes(ficha.contrato.estado)) problemas.push('bruto contractual pendiente');
@@ -196,7 +195,7 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, viaje
       const hayCambio = ficha.gastos.some(g=>g.moneda!=='CLP');
       const gastoFila = tabla(gastos,['Fecha','Gasto','Autor','Declarado','Aprobado',
         ...(hayCambio?['Tipo de cambio']:[]),'Equivalente CLP','Categoría','Estado y acciones','Comprobante']);
-      for (const g of ficha.gastos) {
+      for (const g of ficha.gastos.filter(gasto => !gasto.rechazado || gasto.anulado)) {
         const acciones = nodo('div','','ren-acciones');
         const excluido = g.anulado || g.rechazado;
         acciones.append(nodo('div',g.anulado ? 'Anulado · '+g.motivo :
@@ -221,7 +220,7 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, viaje
           const guardar = (valor,tipoCambio,nuevaCategoria) => cambiar('rendicionGastoGuardar',{
             movimientoId:g.id,monto:valor,tipoCambio,categoria:nuevaCategoria
           });
-          if (!g.aprobado && (g.moneda==='CLP' || g.tipoCambio)) {
+          if (!g.aprobado && (g.moneda==='CLP' || g.moneda==='USD' || g.tipoCambio)) {
             acciones.append(boton('Aprobar',()=>guardar(g.declarado,g.tipoCambio,g.categoria)));
           }
           editarEnFila(acciones,editor);
@@ -314,7 +313,7 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, viaje
           add('liquido','Líquido constatado CLP',actual.liquido);
         } else {
           add('monto','Monto real '+tipo,actual.monto ?? origen?.monto);
-          if (tipo==='USD') add('tipoCambio','CLP por USD',actual.tipoCambio);
+          if (tipo==='USD' && actual.tipoCambio) payload.tipoCambio = actual.tipoCambio;
         }
         const respaldoHistorico = tipo==='boleta' ? (!ficha.boleta && ficha.boletaGrupal) :
           (!actual.respaldo && !origen?.respaldo && ficha.devolucionesHistoricas?.[tipo]);
@@ -442,34 +441,32 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, viaje
         ficha.boleta ? 'Por revisar' : ficha.boletaGrupal ? 'Histórico por asociar' : 'Sin respaldo localizado',accionesBoleta);
       if (ficha.contrato.motivo) documentos.append(nodo('p',ficha.contrato.motivo,'ren-alerta'));
 
-      const pago = seccion('Monto a pagar');
-      const suma = xs => xs.reduce((n,x)=>n+(x.equivalenteCLP ?? 0),0);
-      const gasto = suma(ficha.gastos.filter(x=>x.aprobado));
-      const abono = suma(ficha.abonos);
-      const cargos = ficha.material.reduce((n,x)=>n+x.cargo,0);
-      const ajustes = ficha.descuentos.reduce((n,x)=>n+x.monto,0);
-      const devuelto = ['CLP','USD'].reduce((n,m)=>{
-        const x = docs[m];
-        return n + (x?.revisado && !x.noAplica ? Math.round(x.monto*x.tipoCambio) : 0);
-      },0);
-      const saldo = abono-gasto-devuelto+ajustes;
-      const neto = Number(cb.liquido || 0)-saldo-cargos;
-      const fila = tabla(pago,['Concepto','Monto CLP']);
-      for (const [concepto,valor] of [
-        ['Líquido de boleta',cb.liquido || 0],['Abonos recibidos',abono],['Gastos aprobados',gasto],
-        ['Ajustes de gastos',ajustes],['Devoluciones verificadas',devuelto],
-        [saldo>0?'Saldo a descontar del pago':saldo<0?'Saldo a favor del coordinador':'Saldo cuadrado',Math.abs(saldo)],
-        ['Cargo de equipamiento',cargos]
-      ]) fila(concepto,clp(valor));
-      if (pagado) pago.append(nodo('p','Pago registrado · '+clp(aprobado.neto),'ren-total'));
-      else if (aprobado?.huella === huella) pago.append(nodo('p','Monto aprobado a pagar · '+clp(aprobado.neto),'ren-total'));
+      const pago = seccion('Cierre de auditoría');
+      const gastosAprobados = ficha.gastos.filter(x=>x.aprobado);
+      const saldo = moneda => {
+        const suma = items => items.reduce((n,x) => n +
+          (moneda === 'USD' ? (x.moneda === 'USD' ? x.monto : 0) :
+            (x.moneda === 'USD' ? 0 : x.equivalenteCLP ?? 0)),0);
+        const devuelto = docs[moneda]?.revisado && !docs[moneda].noAplica ? Number(docs[moneda].monto) : 0;
+        const ajustes = moneda === 'CLP' ? ficha.descuentos.reduce((n,x)=>n+x.monto,0) : 0;
+        return suma(ficha.abonos)-suma(gastosAprobados)-devuelto+ajustes;
+      };
+      const fila = tabla(pago,['Concepto','Monto']);
+      fila('Bruto acordado',clp(bruto || 0));
+      fila('Líquido de boleta',clp(cb.liquido || 0));
+      fila('Saldo CLP (positivo a favor de Rai Trai)',clp(saldo('CLP')));
+      fila('Saldo USD (positivo a favor de Rai Trai)','USD '+numero.format(saldo('USD')));
+      fila('Proyección CLP antes de revisión de pago',clp(Number(cb.liquido || 0)-saldo('CLP')));
+      if (aprobado?.pago) pago.append(nodo('p','Pago registrado · '+clp(aprobado.pago.monto),'ren-total'));
+      else if (aprobado?.lotePagoId) pago.append(nodo('p','Incluido en lote bancario','ren-total'));
+      else if (aprobacionVigente) pago.append(nodo('p','Rendición finalizada · disponible en Control Coordinadores','ren-total'));
       else {
-        const listo = !problemas.length && bruto>0 && cb.bruto===bruto && cb.liquido>0 && cb.liquido<=bruto && neto>=0;
-        pago.append(nodo('p',listo?'Monto a pagar · '+clp(neto):'Monto a pagar pendiente de revisión','ren-total'));
-        if (!listo && problemas.length) pago.append(nodo('p',problemas.join(' · '),'ren-alerta'));
-        if (!listo && !problemas.length) pago.append(nodo('p','Verifica el bruto, el líquido y el saldo final.','ren-alerta'));
-        if (listo) pago.append(boton('Aprobar monto a pagar',async()=>{
-          if (confirm('¿Aprobar el pago de '+clp(neto)+'?')) await cambiar('rendicionAprobar',{});
+        const listo = !problemas.length && bruto>0 && cb.bruto===bruto && cb.liquido>0 && cb.liquido<=bruto;
+        if (!listo) pago.append(nodo('p',problemas.join(' · ') || 'Verifica el bruto y el líquido de boleta.','ren-alerta'));
+        if (listo) pago.append(boton('Finalizar rendición',async()=>{
+          if (!confirm('¿Finalizar la auditoría y dejarla disponible para revisión de pago?')) return;
+          await cambiar('rendicionAprobar',{});
+          document.getElementById('btnImprimirRendicion')?.click();
         }));
       }
     }
