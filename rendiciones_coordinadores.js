@@ -1,4 +1,4 @@
-import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=rendicion-documentos1';
+import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=rendicion-pago2';
 // rendiciones_coordinadores.js
 // Rendición de gastos por grupo/coordinador (basado en Revisión financiera v2)
 
@@ -423,6 +423,7 @@ function gastoToItem(grupoId, gInfo, raw, coordFromPath) {
     categoriaRendicion,
     imgUrl,
     excluido,
+    rechazadoPortal: estadoPortal === 'RECHAZADO' && rend.anulado !== true,
     rendOk,
   };
 }
@@ -802,7 +803,7 @@ function renderTablaGastos() {
   const resumenEl  = document.getElementById('resumenTabla');
   if (!tbody) return;
 
-  const rows = state.gastos.slice().sort((a,b)=> (a.fechaMs||0) - (b.fechaMs||0));
+  const rows = state.gastos.filter(gasto => !gasto.rechazadoPortal).sort((a,b)=> (a.fechaMs||0) - (b.fechaMs||0));
 
   tbody.innerHTML = '';
   if (!rows.length) {
@@ -1816,11 +1817,13 @@ function wireUI() {
         const contHtml = document.getElementById('printActa');
         const aprobacion = datosActa?.aprobado;
         const cierreCLP = aprobacion
-          ? `<section><h2>Resultado aprobado en CLP</h2>
+          ? `<section><h2>Resultado del cierre de auditoría</h2>
               <p>Líquido de boleta: ${moneyCLP(aprobacion.liquido)}</p>
               <p>Saldo de rendición (positivo a favor de Rai Trai): ${moneyCLP(aprobacion.saldos.CLP)}</p>
-              <p>Cargos de equipamiento: ${moneyCLP(aprobacion.equipo)}</p>
-              <p><strong>Monto a pagar: ${moneyCLP(aprobacion.neto)}</strong></p></section>`
+              ${aprobacion.versionPago === 2
+                ? `<p>Saldo USD (positivo a favor de Rai Trai): USD ${Number(aprobacion.saldos.USD).toLocaleString('es-CL')}</p>`
+                : `<p>Cargos de equipamiento: ${moneyCLP(aprobacion.equipo)}</p>`}
+              <p><strong>${aprobacion.pago ? 'Pago registrado' : aprobacion.versionPago === 2 ? 'Proyección CLP antes de revisión de pago' : 'Monto aprobado histórico'}: ${moneyCLP(aprobacion.pago?.monto ?? aprobacion.neto)}</strong></p></section>`
           : '<p>Rendición pendiente de aprobación.</p>';
         const actaHTML = (contHtml ? contHtml.innerHTML : '<p>Sin datos para imprimir.</p>') + cierreCLP;
 
