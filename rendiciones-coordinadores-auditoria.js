@@ -46,7 +46,7 @@ function tabla(contenedor, encabezados) {
   };
 }
 
-export function instalarAuditoriaRendicion({auth, seleccionar, categorias, viajesDelCoord, actualizarActa}) {
+export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actualizarActa}) {
   let grupo = '';
   let preferencia = '';
   let generacion = 0;
@@ -137,17 +137,17 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, viaje
       try {
         if (sincronizar) await seleccionar?.(seleccion.coordinadorId);
         if (!seleccion.coordinadorId || turno !== generacion) return;
-        const {ficha,huella,aprobado,puedeResolverCargo,aprobacionVigente} = await api('rendicionConsultar',seleccion);
+        const {ficha,huella,aprobado,aprobacionVigente} = await api('rendicionConsultar',seleccion);
         if (turno !== generacion || grupoId !== grupo) return;
         actualizarActa?.({ficha, aprobado:aprobado?.pago || aprobado?.lotePagoId || aprobacionVigente ? aprobado : null});
-        pintar(ficha,huella,aprobado,puedeResolverCargo,seleccion,aprobacionVigente);
+        pintar(ficha,huella,aprobado,seleccion,aprobacionVigente);
         imprimir.hidden = false;
       } catch (error) {
         if (turno === generacion) aviso.textContent = error.message;
       }
     }
 
-    function pintar(ficha,huella,aprobado,puedeResolverCargo,seleccion,aprobacionVigente) {
+    function pintar(ficha,huella,aprobado,seleccion,aprobacionVigente) {
       const seccion = titulo => {
         const s = nodo('section','','ren-seccion');
         s.append(nodo('h3',titulo));
@@ -156,7 +156,6 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, viaje
       };
       const pagado = Boolean(aprobado?.pago || aprobado?.lotePagoId);
       const pendientes = ficha.gastos.filter(g=>!g.aprobado && !g.anulado && !g.rechazado);
-      const materialPendiente = ficha.material.filter(x=>x.pendiente);
       const sinTasa = [...ficha.abonos,...ficha.gastos.filter(x=>x.aprobado)].filter(x=>x.moneda !== 'USD' && x.equivalenteCLP === null);
       const problemas = [];
       if (pendientes.length) problemas.push(pendientes.length+' gastos por revisar');
@@ -336,65 +335,6 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, viaje
         if (!actual.revisado && (actual.respaldo || actual.noAplica)) acciones.append(boton('Marcar revisado',()=>
           cambiar('rendicionDocumentoGuardar',{...actual,...payload,respaldo:undefined,revisado:true})));
       }
-      const equipo = seccion('Equipamiento');
-      if (!ficha.material.length) equipo.append(nodo('p','Sin registro de equipamiento para este viaje.'));
-      if (materialPendiente.length && !puedeResolverCargo && !pagado) equipo.append(nodo('p','Para decidir cargos, activa Administración en Control Coordinadores en este sitio o ingresa como Sistemas.'));
-      const porFolio = new Map();
-      for (const item of ficha.material) {
-        if (!porFolio.has(item.folio)) porFolio.set(item.folio,[]);
-        porFolio.get(item.folio).push(item);
-      }
-      for (const [folio,items] of porFolio) {
-        const detalle = nodo('details');
-        detalle.open = items.some(x=>x.pendiente || x.cargo || x.faltante);
-        detalle.append(nodo('summary','Folio '+folio+' · '+items.filter(x=>x.pendiente).length+' pendientes'));
-        equipo.append(detalle);
-        const disponibles = items.filter(x=>x.pendiente && x.disponible && !x.transferido && !x.cargo && !x.faltante && !x.rechazado && !x.observado);
-        const destinos = (viajesDelCoord?.(seleccion.coordinadorId) || []).filter(v=>v.id!==grupoId && v.inicio>ficha.fechaViaje);
-        if (disponibles.length && destinos.length && puedeResolverCargo && !pagado) {
-          const acciones = nodo('div');
-          const editor = nodo('div','','ren-edicion');
-          const elegir = nodo('select');
-          elegir.setAttribute('aria-label','Viaje siguiente');
-          elegir.append(new Option('Selecciona viaje siguiente',''),...destinos.map(v=>new Option(v.nombre+' · '+v.id,v.id)));
-          const checks = disponibles.map(x=>{
-            const check = nodo('input'); check.type = 'checkbox'; check.value = String(x.indice);
-            const label = nodo('label',x.articulo+' · '+x.disponible);
-            label.append(check); editor.append(label);
-            return check;
-          });
-          editarEnFila(acciones,editor);
-          acciones.firstElementChild.textContent = 'Continúa en otro viaje';
-          editor.prepend(elegir);
-          editor.append(boton('Marcar todos',()=>{checks.forEach(x=>x.checked=true);}),
-            boton('Confirmar continuidad',()=>cambiar('rendicionContinuidad',{folio,destino:elegir.value,
-              lineas:checks.filter(x=>x.checked).map(x=>Number(x.value))})));
-          detalle.append(acciones);
-        }
-        const equipoFila = tabla(detalle,['Artículo','Devuelto','Traspasado','Faltante / daño','Cargo']);
-        for (const x of items) {
-          const cargo = nodo('div',x.pendiente ? (x.porClasificar ? 'Devolución por clasificar' : x.maxCargo ? 'Pendiente de decisión de cobro' : 'Devolución pendiente de revisar') :
-            x.transferido>0 && x.transferido+x.devuelto>=x.unidades ? 'En custodia · $0' :
-            x.estadoCargo === 'descartado' ? 'No cobrar · $0' : clp(x.cargo));
-          if (x.destinos?.length) cargo.append(nodo('div','Continúa en '+[...new Set(x.destinos)].join(', ')));
-          if (x.motivo) cargo.append(nodo('div',x.motivo));
-          if ((x.maxCargo > 0 || x.porClasificar > 0) && x.revision && puedeResolverCargo && !pagado) {
-            const guardar = cobrar => {
-              const confirmarFaltante = x.porClasificar > 0;
-              if (confirmarFaltante && !confirm('¿Confirmas que '+x.porClasificar+' unidades pendientes no fueron devueltas?')) return;
-              const maximo = x.maxCargo + (confirmarFaltante ? x.porClasificar*x.valorUnitario : 0);
-              const monto = cobrar ? prompt('Cargo máximo '+clp(maximo),String(x.cargo || maximo)) : 0;
-              if (monto === null) return;
-              const motivo = prompt(cobrar?'Motivo del cargo':'Motivo para no cobrar',x.motivo || '');
-              if (motivo?.trim()) return cambiar('rendicionCargoResolver',{folio:x.folio,indice:x.indice,cobrar,monto,motivo,confirmarFaltante});
-            };
-            cargo.append(boton(x.cargo?'Modificar cargo':'Cobrar',()=>guardar(true)),boton('No cobrar',()=>guardar(false)));
-          }
-          equipoFila(x.articulo,String(x.devuelto)+' de '+x.unidades,String(x.transferido),
-            [x.faltante+' no recibidos',x.rechazado+' rechazados',x.observado+' observados',...(x.porClasificar?[x.porClasificar+' por clasificar']:[])].join(' · '),cargo);
-        }
-      }
-
       const documentos = seccion('Documentos del coordinador');
       const filaDocumento = tabla(documentos,['Documento','Respaldo','Monto','Estado','Acciones']);
       for (const [moneda,titulo] of [['CLP','Transferencia de devolución CLP'],['USD','Foto de billetes USD']]) {
