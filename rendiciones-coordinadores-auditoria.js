@@ -46,7 +46,7 @@ function tabla(contenedor, encabezados) {
   };
 }
 
-export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actualizarActa}) {
+export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actualizarActa, personasAsignadas}) {
   let grupo = '';
   let preferencia = '';
   let generacion = 0;
@@ -113,7 +113,9 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
     if (grupo !== grupoId) return;
 
     async function personas() {
-      const {personas:lista} = await api('rendicionPersonas',{grupoId});
+      const {personas:contratos} = await api('rendicionPersonas',{grupoId});
+      const lista = [...new Map([...contratos,...(personasAsignadas?.(grupoId) || [])]
+        .map(([id,nombre])=>[id,nombre])).entries()];
       if (grupo !== grupoId) return;
       select.replaceChildren(new Option('Selecciona al coordinador',''),
         ...lista.map(([id,nombre])=>new Option(nombre,id)));
@@ -178,8 +180,10 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
       if (sinTasa.length) problemas.push(sinTasa.length+' movimientos sin tipo de cambio');
       if (ficha.pax === null) problemas.push('pasajeros efectivos pendientes');
       const docs = ficha.documentos || {};
-      if (!['vigente','no_aplica'].includes(ficha.contrato.estado)) problemas.push('bruto contractual pendiente');
+      if (ficha.viajeFuturo) problemas.push('el viaje aún no comienza');
+      if (!['vigente','no_aplica','por_confirmar'].includes(ficha.contrato.estado)) problemas.push('bruto contractual pendiente');
       if (ficha.contrato.estado==='no_aplica' && !docs.boleta?.brutoAcordado) problemas.push('honorarios brutos pendientes');
+      if (ficha.contrato.estado==='por_confirmar' && (!docs.boleta?.diasRemunerados || docs.boleta?.extraRegreso == null)) problemas.push('confirma días remunerados y adicional de regreso');
       if (!docs.boleta?.revisado || !ficha.boleta) problemas.push('boleta por revisar');
       for (const moneda of ['CLP','USD']) if (!docs[moneda]?.revisado) problemas.push('devolución '+moneda+' por revisar');
       if (!ficha.cerrado) problemas.push('cierre individual pendiente');
@@ -332,7 +336,27 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
         };
         let historico;
         if (tipo==='boleta') {
-          if (ficha.contrato.estado==='no_aplica') add('brutoAcordado','Honorarios brutos acordados CLP',actual.brutoAcordado ?? ficha.brutoSugerido);
+          const contrato = ficha.contrato;
+          if (contrato.estado==='no_aplica' || contrato.estado==='por_confirmar') {
+            add('diasRemunerados','Días remunerados',actual.diasRemunerados ?? contrato.diasSugeridos ?? ficha.diasSugeridos);
+          }
+          if (contrato.estado==='no_aplica') {
+            add('brutoAcordado','Honorarios brutos acordados CLP',actual.brutoAcordado ?? ficha.brutoSugerido);
+            valores.get('diasRemunerados').addEventListener('input',()=>{
+              const dias = valores.get('diasRemunerados').valueAsNumber;
+              valores.get('brutoAcordado').value = Number.isSafeInteger(dias) && dias>0 ? dias*73000 : '';
+            });
+          }
+          if (contrato.estado==='por_confirmar') {
+            const label = nodo('label','Adicional por regreso después de medianoche');
+            const extra = nodo('select');
+            extra.append(new Option('Confirma si corresponde',''),new Option('No corresponde','0'),
+              new Option(clp(contrato.adicionalRegreso),String(contrato.adicionalRegreso)));
+            extra.value = actual.extraRegreso ?? '';
+            valores.set('extraRegreso',extra);
+            label.append(extra);
+            editor.append(label,nodo('p','Tarifa diaria del contrato: '+clp(contrato.tarifaDiaria)));
+          }
           add('bruto','Bruto constatado CLP',actual.bruto ?? ficha.contrato.totalBruto ?? ficha.brutoSugerido);
           add('liquido','Líquido constatado CLP',actual.liquido);
         } else {
@@ -393,7 +417,12 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
       }
 
       const cb = docs.boleta || {};
-      const bruto = ficha.contrato.estado==='no_aplica' ? cb.brutoAcordado : ficha.contrato.totalBruto;
+      const contrato = ficha.contrato;
+      let bruto = contrato.totalBruto;
+      if (contrato.estado==='no_aplica') bruto = cb.brutoAcordado;
+      if (contrato.estado==='por_confirmar' && cb.diasRemunerados && cb.extraRegreso != null) {
+        bruto = contrato.tarifaDiaria*cb.diasRemunerados + cb.extraRegreso;
+      }
       const honorarios = nodo('div',bruto ? 'Bruto acordado '+clp(bruto) :
         ficha.brutoSugerido ? 'Bruto sugerido '+clp(ficha.brutoSugerido) : 'Bruto acordado pendiente');
       if (cb.bruto) honorarios.append(nodo('div','Bruto de boleta '+clp(cb.bruto)));
