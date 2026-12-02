@@ -337,21 +337,6 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, viaje
         if (!actual.revisado && (actual.respaldo || actual.noAplica)) acciones.append(boton('Marcar revisado',()=>
           cambiar('rendicionDocumentoGuardar',{...actual,...payload,respaldo:undefined,revisado:true})));
       }
-      const dev = seccion('Devoluciones de dinero');
-      const filaDev = tabla(dev,['Moneda','Respaldo','Monto real','Tipo de cambio','Estado','Acciones']);
-      for (const moneda of ['CLP','USD']) {
-        const actual = docs[moneda] || {};
-        const origen = ficha.devolucionesPortal?.find(x=>x.moneda===moneda);
-        const respaldo = actual.noAplica?'':actual.respaldo || origen?.respaldo;
-        const valor = actual.noAplica?null:actual.monto ?? origen?.monto;
-        const estado = actual.noAplica ? 'No aplica'+(actual.revisado?'':' · Por revisar') :
-          actual.revisado ? 'Revisado' : respaldo && !valor ? 'Monto por verificar' : respaldo ? 'Por revisar' : 'Sin registro · Por revisar';
-        const acciones = nodo('div','','ren-acciones');
-        controlesDocumento(moneda,actual,origen,acciones);
-        filaDev(moneda,archivoGuardado(moneda,respaldo),valor ? numero.format(valor) : '—',
-          moneda==='USD' && actual.tipoCambio?numero.format(actual.tipoCambio):'—',estado,acciones);
-      }
-
       const equipo = seccion('Equipamiento');
       if (!ficha.material.length) equipo.append(nodo('p','Sin registro de equipamiento para este viaje.'));
       if (materialPendiente.length && !puedeResolverCargo && !pagado) equipo.append(nodo('p','Para decidir cargos, activa Administración en Control Coordinadores en este sitio o ingresa como Sistemas.'));
@@ -411,18 +396,40 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, viaje
         }
       }
 
-      const cierre = seccion('Honorarios y boleta');
-      const filaBoleta = tabla(cierre,['Contrato','Respaldo','Bruto acordado','Bruto boleta','Líquido','Estado','Acciones']);
+      const documentos = seccion('Documentos del coordinador');
+      const filaDocumento = tabla(documentos,['Documento','Respaldo','Monto','Estado','Acciones']);
+      for (const [moneda,titulo] of [['CLP','Transferencia de devolución CLP'],['USD','Constancia de devolución USD']]) {
+        const actual = docs[moneda] || {};
+        const origen = ficha.devolucionesPortal?.find(x=>x.moneda===moneda);
+        const respaldo = actual.noAplica ? '' : actual.respaldo || origen?.respaldo;
+        const historico = !actual.noAplica && !respaldo && ficha.devolucionesHistoricas?.[moneda];
+        const valor = actual.noAplica ? null : actual.monto ?? origen?.monto;
+        const importe = nodo('div',valor == null ? 'Sin monto informado' : moneda+' '+numero.format(valor));
+        if (!actual.noAplica && moneda==='USD' && actual.tipoCambio) {
+          importe.append(nodo('div',numero.format(actual.tipoCambio)+' CLP por USD'));
+        }
+        const estado = actual.noAplica ? 'No hubo devolución'+(actual.revisado?' · Revisado':' · Por revisar') :
+          actual.revisado ? 'Revisado' : historico ? 'Histórico por asociar' :
+          respaldo && !valor ? 'Monto por verificar' : respaldo ? 'Por revisar' : 'Sin respaldo localizado';
+        const acciones = nodo('div','','ren-acciones');
+        controlesDocumento(moneda,actual,origen,acciones);
+        filaDocumento(titulo,respaldo ? archivoGuardado(moneda,respaldo) :
+          historico ? enlace('Ver respaldo histórico',historico) : '—',importe,estado,acciones);
+      }
+
       const cb = docs.boleta || {};
       const bruto = ficha.contrato.estado==='no_aplica' ? cb.brutoAcordado : ficha.contrato.totalBruto;
+      const honorarios = nodo('div',bruto ? 'Bruto acordado '+clp(bruto) :
+        ficha.brutoSugerido ? 'Bruto sugerido '+clp(ficha.brutoSugerido) : 'Bruto acordado pendiente');
+      if (cb.bruto) honorarios.append(nodo('div','Bruto de boleta '+clp(cb.bruto)));
+      if (cb.liquido) honorarios.append(nodo('div','Líquido de boleta '+clp(cb.liquido)));
       const accionesBoleta = nodo('div','','ren-acciones');
       controlesDocumento('boleta',cb,null,accionesBoleta);
       const respaldo = ficha.boleta ? archivoGuardado('boleta',ficha.boleta) :
-        ficha.boletaGrupal ? enlace('Ver respaldo histórico',ficha.boletaGrupal) : 'Sin respaldo';
-      filaBoleta(ficha.contrato.estado==='no_aplica'?'No aplica':ficha.contrato.estado==='vigente'?'Firmado':'Pendiente',
-        respaldo,bruto?clp(bruto):ficha.brutoSugerido?'Sugerido '+clp(ficha.brutoSugerido):'—',
-        cb.bruto?clp(cb.bruto):'—',cb.liquido?clp(cb.liquido):'—',cb.revisado?'Revisada':'Por revisar',accionesBoleta);
-      if (ficha.contrato.motivo) cierre.append(nodo('p',ficha.contrato.motivo,'ren-alerta'));
+        ficha.boletaGrupal ? enlace('Ver respaldo histórico',ficha.boletaGrupal) : '—';
+      filaDocumento('Boleta de honorarios',respaldo,honorarios,cb.revisado ? 'Revisada' :
+        ficha.boleta ? 'Por revisar' : ficha.boletaGrupal ? 'Histórico por asociar' : 'Sin respaldo localizado',accionesBoleta);
+      if (ficha.contrato.motivo) documentos.append(nodo('p',ficha.contrato.motivo,'ren-alerta'));
 
       const pago = seccion('Monto a pagar');
       const suma = xs => xs.reduce((n,x)=>n+(x.equivalenteCLP ?? 0),0);
