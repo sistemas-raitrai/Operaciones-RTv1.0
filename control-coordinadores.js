@@ -1,13 +1,13 @@
-import { abrirPagoRendicion } from './control-coordinadores-pago-rendicion-ui.js?v=20261202-pagos3';
+import { abrirPagoRendicion } from './control-coordinadores-pago-rendicion-ui.js?v=20261202-anexo4';
 import {instalarEdicion} from './control-coordinadores-edicion-ui.js?v=20261118-v18';
 import {instalarFiltros} from './control-coordinadores-filtros-ui.js?v=20261118-v18';
 import {accesoFirma} from './control-coordinadores-acceso-ui.js?v=20261118-v18';
 import {instalarAgenda} from './control-coordinadores-agenda-ui.js?v=20261118-v18';
-import {instalarDocumentos} from './control-coordinadores-documentos-ui.js?v=20261118-v18';
+import {instalarDocumentos} from './control-coordinadores-documentos-ui.js?v=20261202-anexo4';
 import {exportarExcelActivos} from './control-coordinadores-excel.js?v=20261118-v18';
 // Control de Coordinadores · v11 · Modo prueba · Requiere controlCoordinadoresApi (backend incluido).
 import {instalarContratos} from './control-coordinadores-contratos-ui.js?v=20261118-v18';
-import {instalarOperacion} from './control-coordinadores-operacion-ui.js?v=20261118-v18';
+import {instalarOperacion} from './control-coordinadores-operacion-ui.js?v=20261202-anexo4';
 import {app,db} from './firebase-init.js?v=20261118-v18';
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,signOut} from 'https://www.gstatic.com/firebasejs/11.7.3/firebase-auth.js';
 import {collection,query,where,getDocs,onSnapshot,doc,getDoc} from 'https://www.gstatic.com/firebasejs/11.7.3/firebase-firestore.js';
@@ -189,10 +189,31 @@ async function prepare(c){return operacion.preparar(c);}
 function entregaAno(e){if(e.anoViaje)return Number(e.anoViaje);return anoOperativo(iso(A(e.viajes)[0]?.inicio)||today());}
 function tablaEquipamiento(e){
  const table=node('table',{class:'equipment-table'}),head=node('tr');for(const x of ['Artículo','Talla','Cantidad','Valor unitario','Total','Devolución','Estado'])head.append(text('th',x));table.append(node('thead',{},head));const body=node('tbody');let total=0;
- for(const[i,l]of A(e.lineas).entries()){const valor=Number(l.valor||0),subtotal=valor*l.cantidad;total+=subtotal;const estado=e.estado==='preparada'?'Por entregar':l.cortesia?'Cortesía':e.revisionDevolucion?`${e.devolucionAprobados?.[i]||0} aprobadas · ${e.devolucionObservados?.[i]||0} observadas · ${e.devolucionRechazados?.[i]||0} rechazadas · ${l.cantidad-(l.devuelto||0)} no recibidas`:`${l.devuelto||0} recibidas · ${l.cantidad-(l.devuelto||0)} pendientes`;body.append(node('tr',{},...[(l.nombre||'').toUpperCase(),l.talla||'—',l.cantidad,'$'+valor.toLocaleString('es-CL'),'$'+subtotal.toLocaleString('es-CL'),l.cortesia?'No · cortesía':'Sí',estado].map(x=>text('td',x))));}
+ for(const[i,l]of A(e.lineas).entries()){if(l.rectificacion)continue;const valor=Number(l.valor||0),subtotal=valor*l.cantidad;total+=subtotal;const estado=e.estado==='preparada'?'Por entregar':l.cortesia?'Cortesía':e.revisionDevolucion?`${e.devolucionAprobados?.[i]||0} aprobadas · ${e.devolucionObservados?.[i]||0} observadas · ${e.devolucionRechazados?.[i]||0} rechazadas · ${l.cantidad-(l.devuelto||0)} no recibidas`:`${l.devuelto||0} recibidas · ${l.cantidad-(l.devuelto||0)} pendientes`;body.append(node('tr',{},...[(l.nombre||'').toUpperCase(),l.talla||'—',l.cantidad,'$'+valor.toLocaleString('es-CL'),'$'+subtotal.toLocaleString('es-CL'),l.cortesia?'No · cortesía':'Sí',estado].map(x=>text('td',x))));}
  table.append(body,node('tfoot',{},node('tr',{},node('td',{colSpan:4,text:'Total valorizado'}),text('td','$'+total.toLocaleString('es-CL')),node('td',{colSpan:2,text:''}))));return node('div',{class:'tablescroll'},table);
 }
 async function descargarWord(tipo,documentoId,coordinadorId){requireOperator();const r=await api('documentWord',{tipo,documentoId,coordinadorId});if(r.advertencia&&!confirm(r.advertencia+' ¿Descargar el texto base?'))return;const bytes=Uint8Array.from(atob(r.base64),x=>x.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:r.mime})),a=node('a',{href:url,download:r.nombre});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
+function rectificarEntrega(c,e) {
+ requireOperator();
+ const d=modal('Rectificar entrega · '+U(c.nombre)),f=node('form');
+ const motivo=field('Motivo de rectificación',{required:true,multiline:true,maxLength:1000});
+ const checks=[];
+ f.append(text('p','Selecciona solo las líneas nuevas que nunca se entregaron físicamente. El equipo en continuidad se conserva.','notice'));
+ for(const [i,l] of A(e.lineas).entries()){
+  if(l.rectificacion||!l.cantidad)continue;
+  const cb=node('input',{type:'checkbox'});
+  checks.push({cb,i});
+  f.append(node('p',{},node('label',{},cb,' '+l.nombre+' · '+(l.talla||'Sin talla')+' · '+l.cantidad)));
+ }
+ f.append(motivo.wrap);
+ formSave(d,f,async()=>{
+  const lineas=checks.filter(x=>x.cb.checked).map(x=>x.i);
+  if(!lineas.length)throw new Error('Selecciona las líneas duplicadas.');
+  if(!confirm('¿Confirmas que las líneas seleccionadas no se entregaron físicamente?'))throw new Error('Rectificación cancelada.');
+  await api('rectificarLineasEntrega',{entregaId:e.id,coordinadorId:c.id,lineas,motivo:motivo.input.value,confirmarSinEntrega:true});
+ },'Guardar rectificación');
+ d._body.append(f);
+}
 function documents(c,focusId=''){
  const d=modal('Documentos y anexos · '+U(c.nombre)),top=panelContratos(c),year=field('Año operativo · contratos y anexos',{options:[...$('coordAno').options].map(x=>[x.value,x.textContent])},String(state.ano)),list=node('div');
  year.input.onchange=async()=>{const ano=Number(year.input.value);d.close();state.ano=ano;$('coordAno').value=String(ano);await loadYear();if(!state.travelError)documents(latest(c.id)||c);};
@@ -206,8 +227,12 @@ function documents(c,focusId=''){
     if(!e.respaldoRuta&&!e.firmado){if(e.firmaId)actions.append(button('Copiar enlace',async()=>{const url=new URL('./control-coordinadores.html',location.href);url.hash='firmar-guia='+e.firmaId;await copy(url.href);}));actions.append(button(e.firmaId?'Renovar enlace':'Generar enlace',async()=>{requireOperator();if(e.firmaId&&!confirm('¿Invalidar el enlace anterior y generar uno nuevo por siete días?'))return;await api('renewLink',{coordinadorId:c.id,entregaId:e.id});}));}
     if(e.firmado||e.respaldoRuta)actions.append(button('Descargar PDF firmado',async()=>showFile(await api('documentSignedPDF',{tipo:'equipamiento',documentoId:e.id,coordinadorId:c.id}),'Anexo 1 firmado')));
     actions.append(button('Editar / enviar a firma',()=>edicion.editar('equipamiento',e.id,c.id)),button('Versiones anteriores',()=>edicion.historial('equipamiento',e.id,c.id)));
-    if(e.estado==='preparada')actions.append(button('Confirmar entrega física',async()=>{requireOperator();if(!confirm('¿Confirmar que entregaste físicamente estos artículos?'))return;await api('deliver',{coordinadorId:c.id,entregaId:e.id});},'primary'));
-    else if(e.flujoStock!==2)actions.append(button('Adaptar entrega anterior',()=>api('adoptDelivery',{coordinadorId:c.id,entregaId:e.id})));else if(e.lineas.length)actions.append(button('Revisar / confirmar devolución',()=>documentosNuevos.revisar(e),'primary'));actions.append(button('Correos enviados',()=>documentosNuevos.correos(c,'equipamiento',[e.id])));uniformarAcciones(actions);box.append(actions);
+    if(e.estado==='preparada')actions.append(button(e.lineas.length?'Confirmar entrega física':'Confirmar continuidad',async()=>{requireOperator();if(!confirm(e.lineas.length?'¿Confirmar que entregaste físicamente estos artículos?':'¿Confirmar que el equipo ya en custodia continúa, sin una nueva entrega física?'))return;await api('deliver',{coordinadorId:c.id,entregaId:e.id});},'primary'));
+    else if(e.flujoStock!==2)actions.append(button('Adaptar entrega anterior',()=>api('adoptDelivery',{coordinadorId:c.id,entregaId:e.id})));else if(e.lineas.some(l=>!l.rectificacion&&!l.cortesia))actions.append(button('Cerrar equipamiento del viaje',
+      ()=>documentosNuevos.revisar(e,()=>operacion.preparar(latest(c.id)||c,{soloContinuidad:true})),'primary'));
+    if(e.flujoStock===2&&!e.firmado&&!e.respaldoRuta&&e.lineas.some(l=>l.cantidad>0&&!l.rectificacion))
+      actions.append(button('Rectificar entrega',()=>rectificarEntrega(c,e)));
+    if(e.ultimaRectificacion)box.append(text('p','Rectificado · '+e.ultimaRectificacion.motivo,'mini'));actions.append(button('Correos enviados',()=>documentosNuevos.correos(c,'equipamiento',[e.id])));uniformarAcciones(actions);box.append(actions);
    }
    box.append(node('div',{class:'row'},button(e.estado==='eliminando'?'Reintentar borrado':'Borrar entrega',()=>deleteWithPassword(c,e),'danger')));list.append(box);
   }
