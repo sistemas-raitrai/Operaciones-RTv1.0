@@ -447,6 +447,16 @@
     #auditoriaIndividual .ren-alerta { padding:.65rem; background:#fff5df; color:#673f10; border-radius:6px }
     #auditoriaIndividual .ren-total { background:#eaf3ff; padding:.75rem; font-weight:700; border-radius:6px }
     #auditoriaIndividual summary { cursor:pointer; margin:.5rem 0 }
+    #auditoriaIndividual table thead { background:#f5f7fa }
+    #auditoriaIndividual .ren-seccion { box-shadow:0 2px 6px rgba(20,38,66,.05) }
+    #auditoriaIndividual button { background:#0a9fd7; color:#fff; border:1px solid transparent; font-weight:600 }
+    #auditoriaIndividual button:hover { background:#087ba8 }
+    #auditoriaIndividual button:focus-visible { outline:2px solid #111; outline-offset:2px }
+    #auditoriaIndividual .ren-edicion { display:flex; flex-wrap:wrap; gap:.65rem; align-items:end; padding:.6rem 0 }
+    #auditoriaIndividual .ren-acciones { white-space:normal }
+    #auditoriaIndividual .ren-importe { text-align:right; font-variant-numeric:tabular-nums }
+    #auditoriaIndividual #ajustesGastos .card { padding:0; border:0; box-shadow:none }
+    #auditoriaIndividual #ajustesGastos h3 { display:none }
   </style>
 
 </head>
@@ -511,9 +521,10 @@
       <button id="btnImprimirRendicion">Imprimir acta</button>
     </div>
     <div id="ajustesYDocumentos" hidden>
+    <details id="ajustesGastos"><summary>Ajustes de gastos</summary>
     <!-- Descuentos de rendición -->
     <div class="card">
-      <h3>Descuentos de rendición</h3>
+      <h3>Ajustes de gastos</h3>
       <p class="muted" style="margin-bottom:.6rem;">
         Estos descuentos se restan de los gastos aprobados del coordinador.
       </p>
@@ -566,6 +577,8 @@
     <div class="toolbar">
     </div>
 
+    </details>
+    <div hidden style="display:none">
     <!-- Documentos del coordinador -->
     <div class="card">
       <h3>Documentos del coordinador</h3>
@@ -648,6 +661,7 @@
 
 
     </div>
+    </div>
   </div>
 
   <!-- Hoja de impresión -->
@@ -664,7 +678,7 @@
 
       await import('./firebase-init.js'); // inicializa Firebase
       await import('./script.js');        // reloj/usuario del encabezado (si lo usas)
-      await import('./rendiciones_coordinadores.js?v=rendicion-completa1'); // lógica de esta página
+      await import('./rendiciones_coordinadores.js?v=rendicion-final1'); // lógica de esta página
       console.log('✅ rendiciones_coordinadores.js cargado');
     })();
   </script>
