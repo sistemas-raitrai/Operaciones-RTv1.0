@@ -15,7 +15,7 @@ const bancos = new Map(Object.entries({
   '744':'SUMUP','699':'TRICARD','746':'FINTUAL','743':'PREX'
 }));
 
-export function abrirPagoRendicion({api,modal,c,gs,actualizar,abrirEquipamiento}) {
+export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualizar,abrirEquipamiento}) {
   const dlg = modal('Revisar y ejecutar pago · '+c.nombre);
   const viaje = document.createElement('select');
   viaje.setAttribute('aria-label','Viaje de la rendición');
@@ -141,6 +141,45 @@ export function abrirPagoRendicion({api,modal,c,gs,actualizar,abrirEquipamiento}
       if (base.equipoPendiente && abrirEquipamiento) {
         linea('Completa la revisión de equipamiento para liberar el pago.');
         boton('Abrir equipamiento del coordinador',async()=>{dlg.close();abrirEquipamiento();});
+      }
+      const inicio = viajesContinuidad.find(g=>g.id === ids.grupoId)?.inicio;
+      const siguientes = inicio ? viajesContinuidad.filter(g=>g.id!==ids.grupoId && g.inicio>inicio) : [];
+      if (siguientes.length) {
+        const porFolio = new Map();
+        for (const item of material) {
+          if (!item.pendiente || !item.disponible || item.transferido || item.cargo ||
+              item.faltante || item.rechazado || item.observado) continue;
+          if (!porFolio.has(item.folio)) porFolio.set(item.folio,[]);
+          porFolio.get(item.folio).push(item);
+        }
+        for (const [folio,items] of porFolio) {
+          const bloque = document.createElement('details');
+          const titulo = document.createElement('summary');
+          titulo.textContent = 'Continúa en otro viaje · folio '+folio;
+          const destino = document.createElement('select');
+          destino.setAttribute('aria-label','Viaje siguiente');
+          destino.append(new Option('Selecciona viaje siguiente',''),
+            ...siguientes.map(g=>new Option(g.nombre,g.id)));
+          bloque.append(titulo,destino);
+          const checks = items.map(item=>{
+            const etiqueta = document.createElement('label');
+            const check = document.createElement('input');
+            check.type = 'checkbox';
+            etiqueta.append(check,' '+item.articulo+' · '+item.disponible);
+            const fila = document.createElement('p');
+            fila.append(etiqueta);
+            bloque.append(fila);
+            return {check,indice:item.indice};
+          });
+          bloque.append(boton('Confirmar continuidad',async()=>{
+            const lineas = checks.filter(x=>x.check.checked).map(x=>x.indice);
+            if (!destino.value || !lineas.length) throw new Error('Selecciona un viaje y los artículos que continúan.');
+            await api('rendicionContinuidad',{...ids,huella,folio,destino:destino.value,lineas});
+            await cargar();
+            void actualizar?.();
+          }));
+          detalle.append(bloque);
+        }
       }
       for (const item of material) {
         linea(item.articulo+' · '+item.devuelto+' de '+item.unidades+' devueltos · '+
