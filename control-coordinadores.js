@@ -1,4 +1,4 @@
-import { abrirPagoRendicion } from './control-coordinadores-pago-rendicion-ui.js?v=20261202-pagos2';
+import { abrirPagoRendicion } from './control-coordinadores-pago-rendicion-ui.js?v=20261202-pagos3';
 import {instalarEdicion} from './control-coordinadores-edicion-ui.js?v=20261118-v18';
 import {instalarFiltros} from './control-coordinadores-filtros-ui.js?v=20261118-v18';
 import {accesoFirma} from './control-coordinadores-acceso-ui.js?v=20261118-v18';
@@ -108,7 +108,9 @@ function render(){if(!state.user||!$('cards'))return;prepararFiltroPagos();$('pe
    }
    const viajesPago = items.length ? gs.filter(g=>items.some(x=>x.grupoId===g.id)) : gs;
    card.querySelector('.actions').append(button('Revisar y ejecutar pago',()=>abrirPagoRendicion({
-     api,modal,c,gs:viajesPago,actualizar:cargarEstadosPago,abrirEquipamiento:()=>documents(c)
+     api,modal,c,gs:viajesPago,viajesContinuidad:gs.map(g=>({
+       id:g.id,inicio:iso(g.fechaInicio),nombre:tripTitle(g)
+     })),actualizar:cargarEstadosPago,abrirEquipamiento:()=>documents(c)
    }),'small blue'));
   }
   $('cards').append(card);
