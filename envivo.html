@@ -1,339 +1,196 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#202957">
   <title>En vivo | Dónde están los grupos</title>
-
-  <link rel="stylesheet" href="estilos.css" />
-  <link rel="icon" type="image/png" href="Logo Raitrai.png" />
-
+  <link rel="icon" href="./Logo Raitrai.png" type="image/png">
   <style>
-    :root{
-      /* Base: fondo blanco */
-      --bg:#eebf00;
-      --card:#ffffff;
-      --ink:#0f172a;          /* texto principal */
-      --muted:#6b7280;        /* texto secundario */
-      --line:#d1d5db;         /* bordes suaves */
-  
-      /* Acentos AZULES (monocromático) */
-      --accent:#1e2559;       /* azul fuerte (títulos / énfasis) */
-      --accent-soft:rgba(37,99,235,.06);      /* azul muy suave */
-      --accent-soft-strong:rgba(37,99,235,.14); /* azul un poco más fuerte */
-  
-      --pill-bg:#f3f4f6;
-      --fade:.25s;
-      --col-min:400px;
+    :root {
+      color-scheme: light;
+      font-family: Arial, Helvetica, sans-serif;
+      --ink: #151c40;
+      --accent: #202957;
+      --bg: #f4f6fb;
+      --line: #d5dbea;
+      --soft: #e9eef9;
+      --muted: #667085;
+      background: var(--bg);
+      color: var(--ink);
     }
-  
-    *{ box-sizing:border-box; }
-  
-  body.envivo{
-    background:var(--bg);
-    color:var(--ink);
-    font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
-    position:relative;          /* para la pseudo-capa del logo */
-    overflow-x:hidden;
-  }
-
-  /* Marca de agua con el logo Rai Trai */
-  body.envivo::before{
-    content:'';
-    position:fixed;
-    inset:0;
-    background:url("Logo Raitrai.png") center center no-repeat;
-    background-size:480px auto;  /* ajusta tamaño si quieres */
-    opacity:0.04;                /* MUY suave, casi agua */
-    pointer-events:none;         /* no bloquea clics */
-    z-index:-1;                  /* siempre detrás de todo */
-  }
-  
-    /* Header (ocultable) */
-    .envivo header.hideable-ui{
-      display:flex; align-items:center; gap:.75rem;
-      padding:.6rem 1rem;
-      border-bottom:1px solid #e5e7eb;
-      position:sticky; top:0;
-      background:#ffffff;
-      z-index:10;
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main, .panel { max-width: 1600px; margin: auto; }
+    .panel {
+      margin: 20px auto 0;
+      width: calc(100% - clamp(24px, 5vw, 80px));
+      background: white;
+      border: 1px solid var(--line);
+      border-top: 7px solid var(--accent);
+      border-radius: 18px;
+      padding: clamp(16px, 2.4vw, 28px);
     }
-    .envivo header img{ height:34px; width:auto; }
-    .envivo header h1{
-      font-size:1.1rem; margin:0;
-      font-weight:700; color:var(--accent);
+    .brand, .actions, .destino-hd, .filter-summary {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
     }
-  
-    .envivo .toolbar{
-      margin-left:auto; display:flex; align-items:center;
-      gap:.5rem; flex-wrap:wrap;
+    .brand { gap: 18px; }
+    .brand img { width: 96px; height: 48px; object-fit: contain; }
+    h1 { margin: 0; font-size: clamp(1.35rem, 3vw, 1.9rem); }
+    .toolbar {
+      margin-top: 18px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+      align-items: end;
+      gap: 12px;
     }
-    .envivo .toolbar label{
-      font-size:.8rem; color:var(--muted);
+    .field { display: grid; gap: 6px; min-width: 0; }
+    .field label { font-weight: 700; font-size: .85rem; }
+    input, select, button { font: inherit; }
+    input, select {
+      width: 100%;
+      min-width: 0;
+      min-height: 40px;
+      padding: 8px 10px;
+      border: 1px solid #bcc6d9;
+      border-radius: 9px;
+      background: white;
+      color: var(--ink);
     }
-    .envivo .toolbar select,
-    .envivo .toolbar input,
-    .envivo .toolbar button{
-      background:#ffffff;
-      color:var(--ink);
-      border:1px solid var(--line);
-      padding:.45rem .6rem;
-      border-radius:.6rem;
-      font-size:.9rem;
+    input[type="range"] { padding: 0; accent-color: var(--accent); }
+    :focus-visible { outline: 3px solid #566da8; outline-offset: 2px; }
+    button {
+      min-height: 40px;
+      padding: 8px 13px;
+      border: 0;
+      border-radius: 9px;
+      background: var(--soft);
+      color: var(--accent);
+      font-weight: 700;
+      cursor: pointer;
     }
-    .envivo .toolbar select:focus,
-    .envivo .toolbar input:focus,
-    .envivo .toolbar button:focus{
-      outline:none;
-      border-color:var(--accent);
-      box-shadow:0 0 0 2px rgba(37,99,235,.25);
+    #btnNowReal { background: var(--accent); color: white; }
+    .actions { margin-top: 14px; }
+    #lastRefresh { margin-inline-start: auto; }
+    .activity-controls { grid-column: 1 / -1; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; }
+    .activity-controls summary { cursor: pointer; font-weight: 700; color: var(--accent); }
+    .activity-controls label { display: block; margin: 8px 0; font-size: .85rem; }
+    .filter-summary { margin-top: 8px; }
+    .content { display: grid; gap: 16px; padding: 16px clamp(12px, 2.5vw, 40px) 48px; }
+    .pill { display: inline-block; font-size: .8rem; padding: 4px 9px; border-radius: 999px; background: var(--soft); color: var(--accent); }
+    .notice { margin: 0; padding: 15px; background: var(--soft); border-radius: 10px; overflow-wrap: anywhere; }
+    .notice.error { background: #fff0f0; color: #991b1b; }
+    .destino-bloque {
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background: white;
+      overflow: hidden;
+      transition: opacity .25s ease;
     }
-    .envivo .toolbar input[type="range"]{ width:120px; }
-    .envivo .toolbar button{
-      cursor:pointer;
-      background:var(--accent-soft);
+    .destino-bloque.fade-out { opacity: 0; }
+    .destino-bloque.is-hidden { display: none; }
+    .destino-hd { padding: 12px 16px; background: var(--soft); border-bottom: 1px solid var(--line); }
+    .destino-hd h2 { margin: 0; font-size: 1rem; color: var(--accent); }
+    .destino-hd .pill { background: white; }
+    .grupo-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 350px), 1fr));
+      gap: 12px;
+      padding: 12px;
     }
-    .envivo .toolbar button:hover{
-      background:var(--accent-soft-strong);
-    }
-    .envivo .toolbar .multi{
-      min-width:260px; max-width:380px; height:8.5rem;
-    }
-  
-    .envivo .content{
-      padding:1rem; display:grid; gap:1rem;
-    }
-  
-    .envivo .pill{
-      font-size:.75rem;
-      color:var(--muted);
-      padding:.15rem .5rem;
-      border:1px solid var(--line);
-      border-radius:999px;
-      background:var(--pill-bg);
-    }
-  
-    /* Bloques por destino */
-    .envivo .destino-bloque{
-      border:1px solid var(--line);
-      border-radius:14px;
-      background:#ffffff;             /* sin degradé */
-      opacity:1;
-      transition:opacity var(--fade) ease;
-    }
-    .envivo .destino-bloque.fade-out{ opacity:.08; }
-    .envivo .destino-bloque.is-hidden{ display:none; }
-  
-    .envivo .destino-hd{
-      padding:.85rem 1rem;
-      border-bottom:1px solid var(--line);
-      display:flex; align-items:center; gap:.6rem;
-      background:var(--accent-soft);         /* franja azul suave */
-    }
-    .envivo .destino-hd h2{
-      margin:0; font-size:1rem; font-weight:700;
-      letter-spacing:.2px; color:var(--accent);
-    }
-  
-    /* grilla de tarjetas */
-    .envivo .grupo-grid{
-      display:grid;
-      grid-template-columns:repeat(auto-fill, minmax(var(--col-min), 1fr)) !important;
-      gap:1rem; padding:1rem;
-    }
-  
-    /* Tarjeta grupo */
-    .envivo .group-card{
-      background:var(--card);
-      border:1px solid var(--line);
-      border-radius:16px;
-      padding:1rem;
-      display:grid; gap:.65rem;
-      box-shadow:0 4px 12px rgba(15,23,42,.05);
-    }
-    .envivo .group-card h3{
-      margin:0;
-      font-size:1rem;
-      line-height:1.15;
-      font-weight:800;
-      letter-spacing:.3px;
-      text-transform:uppercase;
-      color:var(--accent);            /* azul fuerte en negrita */
-    }
-    .envivo .sub{
-      font-size:.82rem;
-      color:var(--muted);
-      line-height:1.25;
-    }
-  
-    /* Triptych (Antes/Ahora/Después) */
-    .envivo .stage{ display:grid; gap:.35rem; }
-    .envivo .stage-hd{
-      font-size:.78rem;
-      color:var(--muted);
-      text-transform:uppercase;
-      letter-spacing:.04em;
-    }
-  
-    .envivo .stage-box{
-      border:1px dashed var(--line);
-      border-radius:12px;
-      padding:.6rem .7rem;
-      min-height:54px;
-      display:grid;
-      align-content:center;
-      justify-items:center;
-      text-align:center;
-      background:var(--accent-soft);   /* azul muy suave */
-    }
-    .envivo .stage-box .title{
-      font-weight:800;
-      font-size:.95rem;
-      letter-spacing:.2px;
-      text-transform:uppercase;
-      color:var(--ink);
-    }
-    .envivo .stage-box .time{
-      font-size:.78rem;
-      color:var(--muted);
-      margin-top:.15rem;
-    }
-  
-    /* "Ahora" = azul más marcado, sin cambiar tipografía */
-    .envivo .stage-now{
-      border-style:solid;
-      border-color:var(--accent);
-      background:var(--accent-soft-strong);
-      box-shadow:0 0 0 2px rgba(37,99,235,.25);
-    }
-    .envivo .stage-now .title{
-      color:var(--accent);    /* azul intenso, negrita */
-      font-size:1.05rem;
-    }
-    .envivo .stage-now .time{
-      color:var(--ink);
-    }
-  
-    /* Día completo (vista FULL_DAY) */
-    .envivo .day-list{ display:grid; gap:.5rem; }
-  
-    .envivo .act-item{
-      border:1px dashed var(--line);
-      border-radius:10px;
-      padding:.5rem .7rem;
-      display:flex;
-      justify-content:space-between;
-      gap:.8rem;
-      align-items:baseline;
-      background:var(--accent-soft);        /* azul suave */
-    }
-    .envivo .act-item .name{
-      font-weight:800;
-      text-transform:uppercase;
-      font-size:.95rem;
-      color:var(--ink);
-    }
-    .envivo .act-item .time{
-      font-size:.8rem;
-      color:var(--muted);
-      white-space:nowrap;
-    }
-  
-    .envivo .act-item.is-now{
-      border-color:var(--accent);
-      background:var(--accent-soft-strong); /* misma lógica que "Ahora" */
-    }
-    .envivo .act-item.is-past{
-      opacity:.5;
-    }
-  
-    /* Modo monitor: oculta header + HUD */
-    body.envivo.monitor .hideable-ui{
-      display:none !important;
-    }
-  
-    .envivo .hud{
-      position:fixed;
-      right:12px; bottom:10px;
-      background:#ffffff;
-      border:1px solid var(--line);
-      border-radius:999px;
-      padding:.25rem .6rem;
-      font-size:.78rem;
-      color:var(--muted);
-      z-index:9999;
-      cursor:pointer;
-      box-shadow:0 4px 10px rgba(15,23,42,.06);
-    }
-    body.envivo:not(.monitor) .hud{
-      display:none;
-    }
-  
-    @media print{
-      .envivo .hideable-ui{ display:none !important; }
-      body.envivo{ background:#fff; color:#000; }
-      .envivo .group-card,
-      .envivo .destino-bloque{
-        background:#fff;
-        border:1px solid #ccc;
-        box-shadow:none;
-      }
+    .group-card { display: grid; gap: 9px; align-content: start; border: 1px solid var(--line); border-radius: 12px; padding: 14px; overflow-wrap: anywhere; }
+    .group-card h3 { margin: 0 0 8px; font-size: 1rem; color: var(--accent); }
+    .sub { font-size: .85rem; line-height: 1.5; color: var(--muted); }
+    .stage { display: grid; gap: 3px; }
+    .stage-hd { font-size: .8rem; font-weight: 700; color: var(--muted); }
+    .stage-box, .act-item { background: #f8faff; border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; }
+    .stage-now, .act-item.is-now { border-color: #566da8; background: var(--soft); color: var(--accent); }
+    .title, .name { font-size: .9rem; font-weight: 700; }
+    .time { font-size: .78rem; color: var(--muted); margin-top: 3px; }
+    .day-list { display: grid; gap: 6px; }
+    .act-item { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; align-items: baseline; }
+    .act-item.is-past .name { color: var(--muted); }
+    .hud { position: fixed; bottom: 10px; right: 10px; max-width: calc(100% - 20px); font-size: .8rem; border: 1px solid var(--line); }
+    body:not(.monitor) .hud, .monitor .hideable-ui { display: none; }
+    @media print {
+      .hideable-ui, .hud { display: none !important; }
+      .destino-bloque.is-hidden { display: block; }
+      .destino-bloque.fade-out { opacity: 1; }
+      .group-card { break-inside: avoid; }
     }
   </style>
-
-
-
 </head>
-
 <body class="envivo">
-
-  <!-- Header -->
-  <header class="hideable-ui">
-    <img src="Logo Raitrai.png" alt="Rai Trai" />
-    <h1>¿Dónde están los grupos?</h1>
-
+  <header class="panel hideable-ui">
+    <div class="brand">
+      <img src="./Logo Raitrai.png" alt="Rai Trai">
+      <h1>¿Dónde están los grupos?</h1>
+    </div>
     <div class="toolbar">
-      <label>Destino</label>
-      <select id="filtroDestino">
-        <option value="__ALL__">Todos</option>
-      </select>
-
-      <label>Simular</label>
-      <input id="simNow" type="datetime-local" />
-
-      <label>Modo</label>
-      <select id="autoMode">
-        <option value="__OFF__">Apagado</option>
-        <option value="CAROUSEL">Carrusel destinos</option>
-        <option value="SCROLL">Scroll suave</option>
-      </select>
-
-      <label>Velocidad</label>
-      <input id="autoSpeed" type="range" min="1" max="10" value="5" />
-      <span class="pill" id="speedLabel">x5</span>
-
-      <label>Vista</label>
-      <select id="viewMode">
-        <option value="TRIPTYCH">Antes / Ahora / Después</option>
-        <option value="FULL_DAY">Itinerario del día</option>
-      </select>
-
-      <select id="actFilter" class="multi" multiple></select>
-      <button id="btnClearActs" title="Limpiar selección">Limpiar filtros</button>
-      <span class="pill" id="hiddenCount">0 ocultas</span>
-
-      <button id="btnNowReal" title="Usar ahora real">En Vivo</button>
-      <button id="btnRefrescar" title="Refrescar ahora">Actualizar</button>
-      <button id="btnToggleUI" title="Ocultar/Mostrar panel (M)">Ocultar panel</button>
-      <span class="pill" id="lastRefresh">—</span>
+      <div class="field">
+        <label for="filtroDestino">Destino</label>
+        <select id="filtroDestino"><option value="__ALL__">Todos</option></select>
+      </div>
+      <div class="field">
+        <label for="simNow">Simular fecha y hora</label>
+        <input id="simNow" type="datetime-local">
+      </div>
+      <div class="field">
+        <label for="viewMode">Vista</label>
+        <select id="viewMode">
+          <option value="TRIPTYCH">Antes / Ahora / Después</option>
+          <option value="FULL_DAY">Itinerario del día</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="autoMode">Movimiento automático</label>
+        <select id="autoMode">
+          <option value="__OFF__">Apagado</option>
+          <option value="CAROUSEL">Carrusel de destinos</option>
+          <option value="SCROLL">Desplazamiento suave</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="autoSpeed">Velocidad <span id="speedLabel">x5</span></label>
+        <input id="autoSpeed" type="range" min="1" max="10" value="5">
+      </div>
+      <details class="activity-controls">
+        <summary>Filtrar actividades</summary>
+        <label for="actFilter">Selecciona las actividades que quieres ocultar</label>
+        <select id="actFilter" multiple size="5"></select>
+        <div class="filter-summary">
+          <button id="btnClearActs" type="button">Limpiar filtros</button>
+          <span class="pill" id="hiddenCount">0 ocultas</span>
+        </div>
+      </details>
+    </div>
+    <div class="actions">
+      <button id="btnNowReal" type="button">En vivo</button>
+      <button id="btnRefrescar" type="button">Actualizar</button>
+      <button id="btnToggleUI" type="button" title="Atajo M">Ocultar panel</button>
+      <span class="pill" id="lastRefresh" role="status">Cargando…</span>
     </div>
   </header>
-
-  <main class="content" id="contenedor"></main>
-
-  <!-- HUD clickeable -->
-  <div id="hud" class="hud" title="Click para mostrar/ocultar panel · [M] UI · [F] Pantalla completa"></div>
-
-  <script type="module" src="./envivo.js"></script>
+  <main class="content" id="contenedor">
+    <p class="notice" role="status">Cargando grupos e itinerarios…</p>
+    <noscript><p class="notice error">Activa JavaScript para consultar los grupos.</p></noscript>
+  </main>
+  <button id="hud" class="hud" type="button" title="M para mostrar el panel · F para pantalla completa"></button>
+  <script type="module">
+    import('./envivo.js?v=20261202-2').catch(error => {
+      console.error('No se pudo iniciar En vivo', error);
+      const message = document.createElement('p');
+      message.className = 'notice error';
+      message.setAttribute('role', 'alert');
+      message.textContent = location.protocol === 'file:'
+        ? 'Abre esta página desde el sitio o un servidor local para cargar los módulos.'
+        : 'No se pudo iniciar En vivo. Revisa en la consola la carga de envivo.js, firebase-core.js y el SDK de Firebase.';
+      document.getElementById('contenedor').replaceChildren(message);
+      document.getElementById('lastRefresh').textContent = 'Error de inicio';
+    });
+  </script>
 </body>
 </html>
