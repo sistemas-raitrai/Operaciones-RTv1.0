@@ -89,6 +89,7 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
     const aviso = nodo('p');
     aviso.setAttribute('role','status');
     const contenido = nodo('div');
+    let guardando = false;
     const boton = (texto,accion) => {
       const b = nodo('button',texto);
       b.type = 'button';
@@ -126,24 +127,38 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
       if (!lista.length) aviso.textContent = 'No hay coordinadores disponibles para este grupo.';
     }
 
-    async function cargar(sincronizar = false) {
+    async function cargar(sincronizar = false, conservar = false) {
       const turno = ++generacion;
       const seleccion = {grupoId,coordinadorId:select.value};
-      if (extras) { extras.hidden = true; raiz.before(extras); }
-      imprimir.hidden = true;
-      contenido.replaceChildren();
-      actualizarActa?.(null);
+      if (!conservar) {
+        if (extras) { extras.hidden = true; raiz.before(extras); }
+        imprimir.hidden = true;
+        contenido.replaceChildren();
+        actualizarActa?.(null);
+      }
       aviso.textContent = '';
       try {
         if (sincronizar) await seleccionar?.(seleccion.coordinadorId);
         if (!seleccion.coordinadorId || turno !== generacion) return;
         const {ficha,huella,aprobado,aprobacionVigente} = await api('rendicionConsultar',seleccion);
         if (turno !== generacion || grupoId !== grupo) return;
-        actualizarActa?.({ficha, aprobado:aprobado?.pago || aprobado?.lotePagoId || aprobacionVigente ? aprobado : null});
+        const x = window.scrollX, y = window.scrollY;
+        actualizarActa?.({ficha, aprobado:aprobado?.pago || aprobado?.lotePagoId || aprobacionVigente ? aprobado : null}, conservar);
+        contenido.replaceChildren();
         pintar(ficha,huella,aprobado,seleccion,aprobacionVigente);
         imprimir.hidden = false;
+        if (conservar) {
+          window.scrollTo({left:x,top:y,behavior:'instant'});
+          aviso.textContent = 'Revisión guardada.';
+        }
+        return true;
       } catch (error) {
-        if (turno === generacion) aviso.textContent = error.message;
+        if (turno === generacion) {
+          aviso.textContent = conservar
+            ? 'El cambio se guardó. Presiona Actualizar para ver el estado. '+error.message
+            : error.message;
+          if (conservar) imprimir.hidden = true;
+        }
       }
     }
 
@@ -173,8 +188,18 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
       resumen.append(nodo('p',(ficha.pax ?? 'Sin datos de')+' pasajeros efectivos'));
       if (!pagado && problemas.length) resumen.append(nodo('p','Pendiente: '+problemas.join(' · '),'ren-alerta'));
       const cambiar = async (accion,payload) => {
-        await api(accion,{...seleccion,huella,...payload});
-        if (grupo === grupoId && select.value === seleccion.coordinadorId) await cargar(true);
+        if (guardando) return false;
+        const turno = generacion;
+        guardando = true;
+        try {
+          await api(accion,{...seleccion,huella,...payload});
+          if (grupo === grupoId && turno === generacion && select.value === seleccion.coordinadorId) {
+            return await cargar(false,true);
+          }
+          return false;
+        } finally {
+          guardando = false;
+        }
       };
 
       let editorActivo = null;
@@ -405,8 +430,9 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
         if (!listo) pago.append(nodo('p',problemas.join(' · ') || 'Verifica el bruto y el líquido de boleta.','ren-alerta'));
         if (listo) pago.append(boton('Finalizar rendición',async()=>{
           if (!confirm('¿Finalizar la auditoría y dejarla disponible para revisión de pago?')) return;
-          await cambiar('rendicionAprobar',{});
-          document.getElementById('btnImprimirRendicion')?.click();
+          if (await cambiar('rendicionAprobar',{})) {
+            document.getElementById('btnImprimirRendicion')?.click();
+          }
         }));
       }
     }
