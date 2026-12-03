@@ -62,6 +62,9 @@ dialog.pago-rendicion {
   .pago-rendicion .pago-bloque { padding: 12px; }
   .pago-rendicion .pago-campo label { grid-template-columns: 1fr; gap: 5px; }
 }
+.pago-acta{width:100%;height:min(64vh,680px);display:block;margin-top:10px;border:1px solid #ccd6e8;border-radius:8px}
+.trip.trip-pago-listo{background:#edf9f0;border:1px solid #4c9b64;border-left:5px solid #33835b}
+.trip.trip-pago-exportado{background:#fff7db;border:1px solid #d6aa40;border-left:5px solid #be8d18}
 </style>
 </head>
 <body>
@@ -73,5 +76,5 @@ dialog.pago-rendicion {
 </main>
 <div id="toast" class="toast hide" role="status"></div><div id="printArea"></div>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<script type="module" src="./control-coordinadores.js?v=20261203-integral"></script>
+<script type="module" src="./control-coordinadores.js?v=20261203-pago-acta"></script>
 </body></html>
