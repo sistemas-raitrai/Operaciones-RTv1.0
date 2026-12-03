@@ -10,7 +10,7 @@ return el;
 }
 
 function enlace(texto, url) {
-if (!/^https:///i.test(url || '')) return nodo('span','—');
+if (!String(url || '').toLowerCase().startsWith('https:' + '/' + '/')) return nodo('span','—');
 const a = nodo('a',texto);
 a.href = url;
 a.target = '_blank';
