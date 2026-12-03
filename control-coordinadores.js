@@ -1,9 +1,9 @@
-import { abrirPagoRendicion } from './control-coordinadores-pago-rendicion-ui.js?v=20261202-anexo4';
+import { abrirPagoRendicion } from './control-coordinadores-pago-rendicion-ui.js?v=20261203-integral';
 import {instalarEdicion} from './control-coordinadores-edicion-ui.js?v=20261118-v18';
 import {instalarFiltros} from './control-coordinadores-filtros-ui.js?v=20261118-v18';
 import {accesoFirma} from './control-coordinadores-acceso-ui.js?v=20261118-v18';
 import {instalarAgenda} from './control-coordinadores-agenda-ui.js?v=20261118-v18';
-import {instalarDocumentos} from './control-coordinadores-documentos-ui.js?v=20261202-anexo4';
+import {instalarDocumentos} from './control-coordinadores-documentos-ui.js?v=20261203-integral';
 import {exportarExcelActivos} from './control-coordinadores-excel.js?v=20261118-v18';
 // Control de Coordinadores · v11 · Modo prueba · Requiere controlCoordinadoresApi (backend incluido).
 import {instalarContratos} from './control-coordinadores-contratos-ui.js?v=20261118-v18';
@@ -84,6 +84,8 @@ async function cargarEstadosPago() {
 function prepararFiltroPagos() {
   const activo = puedeGestionarPagos();
   if ($('coordFiltroPagos')) $('coordFiltroPagos').hidden = !activo;
+  $('pagosPendientesExportar').hidden = !activo;
+  $('lotesPago').hidden = !activo;
   const clave = activo ? state.user?.uid + ':' + (state.operador?.expires || '') : '';
   if (claveSesionPago === clave) return;
   claveSesionPago = clave;
@@ -214,6 +216,29 @@ function rectificarEntrega(c,e) {
  },'Guardar rectificación');
  d._body.append(f);
 }
+function destinosContinuidad(c,e){
+ const enlaces=A(e.continuidades).filter(x=>x.confirmadaEn);
+ const cubiertos=[...A(e.viajes),...enlaces.flatMap(x=>A(x.viajes))];
+ const fin=cubiertos.map(v=>iso(v.fin)).sort().at(-1);
+ if(!fin || cubiertos.some(v=>!iso(v.fin)))return [];
+ return state.viajes.filter(g=>g.asignaciones.has(c.id) && iso(g.fechaInicio)>fin)
+   .sort((a,b)=>iso(a.fechaInicio).localeCompare(iso(b.fechaInicio)));
+}
+function continuarSaldoAnexo(c,e,destinos){
+ requireOperator();
+ const d=modal('Continúa con todo el equipo',{wide:false}), f=node('form'),requestId=uuid();
+ const destino=field('Próximo viaje',{required:true,options:destinos.map(g=>[
+   g.id,tripTitle(g)+' · '+fecha(g.fechaInicio)
+ ])},destinos[0].id);
+ f.append(text('p','Se asociará el saldo que sigue en poder del coordinador con el viaje seleccionado. El folio firmado se conserva.'),destino.wrap);
+ formSave(d,f,async()=>{
+   const r=await api('continuarSaldoAnexo',{
+     coordinadorId:c.id,entregaId:e.id,anoViaje:state.ano,viajeId:destino.input.value
+   },requestId);
+   toast('Continuidad registrada · '+r.unidades+' unidades.');
+ },'Confirmar continuidad');
+ d._body.append(f);
+}
 function documents(c,focusId=''){
  const d=modal('Documentos y anexos · '+U(c.nombre)),top=panelContratos(c),year=field('Año operativo · contratos y anexos',{options:[...$('coordAno').options].map(x=>[x.value,x.textContent])},String(state.ano)),list=node('div');
  year.input.onchange=async()=>{const ano=Number(year.input.value);d.close();state.ano=ano;$('coordAno').value=String(ano);await loadYear();if(!state.travelError)documents(latest(c.id)||c);};
@@ -221,6 +246,13 @@ function documents(c,focusId=''){
  const renderDeliveries=()=>{
   list.replaceChildren();const rows=state.entregas.filter(e=>e.coordinadorId===c.id&&entregaAno(e)===state.ano).sort((a,b)=>(b.creado?.seconds||0)-(a.creado?.seconds||0));if(!rows.length)list.append(text('p','Sin entregas registradas.','mini'));
   for(const e of rows){const box=node('section',{class:'delivery'});box.id='entrega-'+e.id;const estado=e.estado==='eliminando'?'Limpieza pendiente':e.estado==='preparada'?'Preparada':e.revisionDevolucion?(e.devolucionEstado==='en_revision'?'Devolución en revisión':'Devolución revisada'):'Entregada';box.append(text('h3',estado),text('p',`Folio ${e.id} · Año ${entregaAno(e)} · Devolución ${fecha(e.plazoOperativo||e.plazo)}`,'mini'));A(e.viajes).forEach(g=>box.append(text('p',`${tripTitle(g)} · ${fecha(g.inicio)} a ${fecha(g.fin)}`,'mini')));box.append(continuidadNode(e),tablaEquipamiento(e));if(A(e.continuidades).length)box.append(text('p','Continúa en '+e.continuidades.length+' viaje(s) / anexo(s) posteriores. Fecha operativa de devolución: '+fecha(e.plazoOperativo||e.plazo)+'. El anexo firmado original se conserva.','mini'));
+   if(e.origen==='continuidad_anexo'){
+    box.append(text('p','Continuidad confirmada · los artículos conservan el folio firmado de origen.','pill ok'));
+    list.append(box);
+    continue;
+   }
+   if(e.estado==='entregada' && (e.firmado||e.respaldoRuta) && A(e.viajes).length>1)
+     box.append(text('p','La firma cubre los viajes indicados. El saldo sigue vigente hasta el último viaje cubierto.','mini'));
    if(e.estado!=='eliminando'){
     box.append(text('p',e.respaldoRuta?'Firmado externamente · PDF adjunto vigente':e.firmado?'Firmado por enlace':'Pendiente de firma','pill '+(e.firmado||e.respaldoRuta?'ok':'warn')));
     const actions=node('div',{class:'row'},button('Ver documento vigente',()=>previewAnexo(e)),button('Descargar Word sin firmas',()=>descargarWord('equipamiento',e.id,c.id)),button(e.respaldoRuta?'Reemplazar PDF firmado':'Adjuntar PDF firmado',()=>attachment(e)),button('Ver estado de firma',async()=>{const f=await api('signatureRead',{entregaId:e.id});notice(d._status,f.externo?'Firmado externamente · PDF adjunto vigente':f.firma?'Firmado por enlace el '+fecha(f.firmadoEn)+' a las '+hora(f.firmadoEn):'Pendiente de firma.');}));
@@ -230,6 +262,11 @@ function documents(c,focusId=''){
     if(e.estado==='preparada')actions.append(button(e.lineas.length?'Confirmar entrega física':'Confirmar continuidad',async()=>{requireOperator();if(!confirm(e.lineas.length?'¿Confirmar que entregaste físicamente estos artículos?':'¿Confirmar que el equipo ya en custodia continúa, sin una nueva entrega física?'))return;await api('deliver',{coordinadorId:c.id,entregaId:e.id});},'primary'));
     else if(e.flujoStock!==2)actions.append(button('Adaptar entrega anterior',()=>api('adoptDelivery',{coordinadorId:c.id,entregaId:e.id})));else if(e.lineas.some(l=>!l.rectificacion&&!l.cortesia))actions.append(button('Cerrar equipamiento del viaje',
       ()=>documentosNuevos.revisar(e,()=>operacion.preparar(latest(c.id)||c,{soloContinuidad:true})),'primary'));
+    if(e.estado==='entregada' && (e.firmado||e.respaldoRuta) &&
+       A(e.lineas).some(l=>!l.cortesia&&!l.rectificacion&&Number(l.cantidad)>Number(l.devuelto||0))){
+      const destinos=destinosContinuidad(c,e);
+      if(destinos.length) actions.prepend(button('Continúa con todo el equipo',()=>continuarSaldoAnexo(c,e,destinos),'primary'));
+    }
     if(e.flujoStock===2&&!e.firmado&&!e.respaldoRuta&&e.lineas.some(l=>l.cantidad>0&&!l.rectificacion))
       actions.append(button('Rectificar entrega',()=>rectificarEntrega(c,e)));
     if(e.ultimaRectificacion)box.append(text('p','Rectificado · '+e.ultimaRectificacion.motivo,'mini'));actions.append(button('Correos enviados',()=>documentosNuevos.correos(c,'equipamiento',[e.id])));uniformarAcciones(actions);box.append(actions);
@@ -275,7 +312,7 @@ async function publicSign(token){
  }catch(e){notice(status,e.message,'error');}
 }
 function cleanup(){consultaPagos++;estadosPago=[];claveSesionPago='';if($('coordSoloPagos')) $('coordSoloPagos').checked=false;state.unsub.forEach(fn=>fn());state.unsub=[];state.load++;document.querySelectorAll('dialog').forEach(d=>d.close());state.personas=[];state.entregas=[];state.viajes=[];state.stock=[];state.asignaciones=[];state.perfiles.clear();state.operador=null;filtros.limpiar();}
-function init(){for(let ano=2025;ano<=Math.max(state.ano+3,2030);ano++)$('coordAno').add(new Option(String(ano),String(ano)));$('coordAno').value=String(state.ano);$('coordAno').onchange=()=>{state.ano=Number($('coordAno').value);void loadYear();};$('coordBuscar').oninput=render;$('showAll').onchange=render;if($('coordSoloPagos')) $('coordSoloPagos').onchange=()=>{render();void cargarEstadosPago();};$('refresh').onclick=()=>{void loadYear();void actualizarModo();void filtros.cargar();void cargarEstadosPago();};$('inventory').onclick=()=>inventory().catch(e=>notice($('status'),e.message,'error'));$('exportActive').onclick=async()=>{const b=$('exportActive');b.disabled=true;try{const total=await exportarExcelActivos({state,operacion,bancoFormulario,vigente});toast('Excel exportado: '+total+' coordinadores activos.');}catch(e){notice($('status'),e.message,'error');}finally{b.disabled=false;}};$('emailActive').onclick=()=>{try{operacion.correo()}catch(e){notice($('status'),e.message,'error')}};$('manageAssignments').onclick=()=>{try{operacion.elegirPersona()}catch(e){notice($('status'),e.message,'error')}};$('manageAgenda').onclick=()=>agendaTurnos.abrir().catch(e=>notice($('status'),e.message,'error'));$('history').onclick=()=>showHistory().catch(e=>notice($('status'),e.message,'error'));$('operatorToggle').onclick=()=>toggleOperator().catch(e=>notice($('status'),e.message,'error'));$('logout').onclick=async()=>{if(state.operador&&!isSystems()){try{await api('deactivate');}catch{}}if(state.user)sessionStorage.removeItem('rt-control-op-'+state.user.uid);await signOut(auth).catch(e=>toast(e.message));};$('loginForm').onsubmit=async e=>{e.preventDefault();const submit=e.target.querySelector('button');submit.disabled=true;try{await signInWithEmailAndPassword(auth,$('loginEmail').value.trim(),$('loginPassword').value);$('loginPassword').value='';}catch{$('loginStatus').textContent='No se pudo ingresar. Revisa el correo y la contraseña.';}finally{submit.disabled=false;}};
+function init(){$('pagosPendientesExportar').onclick=()=>bandejaPagos('exportar').catch(e=>notice($('status'),e.message,'error'));$('lotesPago').onclick=()=>bandejaPagos('lotes').catch(e=>notice($('status'),e.message,'error'));for(let ano=2025;ano<=Math.max(state.ano+3,2030);ano++)$('coordAno').add(new Option(String(ano),String(ano)));$('coordAno').value=String(state.ano);$('coordAno').onchange=()=>{state.ano=Number($('coordAno').value);void loadYear();};$('coordBuscar').oninput=render;$('showAll').onchange=render;if($('coordSoloPagos')) $('coordSoloPagos').onchange=()=>{render();void cargarEstadosPago();};$('refresh').onclick=()=>{void loadYear();void actualizarModo();void filtros.cargar();void cargarEstadosPago();};$('inventory').onclick=()=>inventory().catch(e=>notice($('status'),e.message,'error'));$('exportActive').onclick=async()=>{const b=$('exportActive');b.disabled=true;try{const total=await exportarExcelActivos({state,operacion,bancoFormulario,vigente});toast('Excel exportado: '+total+' coordinadores activos.');}catch(e){notice($('status'),e.message,'error');}finally{b.disabled=false;}};$('emailActive').onclick=()=>{try{operacion.correo()}catch(e){notice($('status'),e.message,'error')}};$('manageAssignments').onclick=()=>{try{operacion.elegirPersona()}catch(e){notice($('status'),e.message,'error')}};$('manageAgenda').onclick=()=>agendaTurnos.abrir().catch(e=>notice($('status'),e.message,'error'));$('history').onclick=()=>showHistory().catch(e=>notice($('status'),e.message,'error'));$('operatorToggle').onclick=()=>toggleOperator().catch(e=>notice($('status'),e.message,'error'));$('logout').onclick=async()=>{if(state.operador&&!isSystems()){try{await api('deactivate');}catch{}}if(state.user)sessionStorage.removeItem('rt-control-op-'+state.user.uid);await signOut(auth).catch(e=>toast(e.message));};$('loginForm').onsubmit=async e=>{e.preventDefault();const submit=e.target.querySelector('button');submit.disabled=true;try{await signInWithEmailAndPassword(auth,$('loginEmail').value.trim(),$('loginPassword').value);$('loginPassword').value='';}catch{$('loginStatus').textContent='No se pudo ingresar. Revisa el correo y la contraseña.';}finally{submit.disabled=false;}};
  onAuthStateChanged(auth,user=>{cleanup();state.user=user;if(String(user?.email||'').toLowerCase()==='coordinador@raitrai.cl'){$('loginView').classList.add('hide');$('appView').classList.add('hide');$('cards').replaceChildren();$('operatorToggle').classList.add('hide');$('logout').classList.remove('hide');$('userEmail').textContent=user.email;$('operatorLabel').textContent='Cuenta de firma';if($('modeLabel'))$('modeLabel').hidden=true;if($('modeToggle'))$('modeToggle').hidden=true;if(!$('firmaOnly'))document.querySelector('main').append(node('section',{id:'firmaOnly',class:'panel'},text('h1','Firma de documentos'),text('p','Abre el enlace de firma que te enviaron.')));return;}$('firmaOnly')?.remove();void actualizarModo();$('loginView').classList.toggle('hide',!!user);$('appView').classList.toggle('hide',!user);$('operatorToggle').classList.toggle('hide',!user);$('logout').classList.toggle('hide',!user);$('userEmail').textContent=user?.email||'Sin sesión';if(!user){$('cards').replaceChildren();renderOperator();return;}lastActivity=Date.now();if(isSystems())setOperator({nombre:'SISTEMAS',token:'',expires:Infinity});else{let op;try{op=JSON.parse(sessionStorage.getItem('rt-control-op-'+user.uid)||'null');}catch{}setOperator(op?.expires>Date.now()?op:null);}state.unsub.push(onSnapshot(collection(db,'coordinadores'),snap=>{state.personas=snap.docs.filter(d=>d.id!=='_borradores').map(d=>({id:d.id,...d.data()}));render();},e=>notice($('status'),e.message,'error')));void loadYear();});
 }
 const operacion=instalarOperacion({state,api,render,loadYear,requireOperator,documents,catalogoBodegas:async()=>{const q=await getDocs(collection(db,'bodegas'));return q.docs.map(s=>({id:s.id,...s.data()}));},catalogoItems:async bid=>{const q=await getDocs(collection(db,'bodegas',bid,'items'));return q.docs.map(s=>({id:s.id,...s.data()}));}});
@@ -287,6 +324,106 @@ const documentosNuevos=instalarDocumentos({state,api,node,text,button,modal,fiel
 const edicion=instalarEdicion({state,api,node,text,button,modal,field,formSave,requireOperator,fileData,showFile,copy});
 const agendaTurnos=instalarAgenda({state,api,node,text,button,modal,field,formSave,requireOperator,copy});
 const filtros=instalarFiltros({state,api,node,text,button,render,operacion,today});
+function descargarLoteRendiciones(r){
+ const X=window.XLSX;
+ if(!X)throw new Error('No se cargó Excel. Recarga la página.');
+ if(!r.filas?.length)throw new Error('El lote no contiene transferencias.');
+ const libro=X.utils.book_new();
+ X.utils.book_append_sheet(libro,X.utils.json_to_sheet(r.filas),'TRANSFERENCIA');
+ X.writeFile(libro,'honorarios_'+r.loteId+'.xlsx');
+}
+async function bandejaPagos(modo){
+ requireOperator();
+ const d=modal(modo==='exportar'?'Pendientes de exportar':'Lotes de pago');
+ const {filas}=await api('rendicionPagoBandeja');
+ if(!d.open)return;
+ if(modo==='exportar'){
+   const filasPago=filas.filter(x=>!x.loteId), controles=[];
+   for(const f of filasPago){
+     const check=node('input',{type:'checkbox'});
+     controles.push({check,id:f.id});
+     d._body.append(node('p',{},node('label',{},check,' '+f.nombre+' · '+f.grupo+' · $'+f.monto.toLocaleString('es-CL'))));
+   }
+   if(!controles.length){d._body.append(text('p','Sin pagos pendientes de exportar.'));return;}
+   d._body.append(button('Exportar seleccionados',async()=>{
+     if(!window.XLSX)throw new Error('Recarga Excel antes de exportar.');
+     const seleccion=controles.filter(x=>x.check.checked).map(({id})=>({id}));
+     descargarLoteRendiciones(await api('rendicionPagoExportarLote',{seleccion}));
+     d.close();void cargarEstadosPago();
+   },'primary'));
+   return;
+ }
+ const grupos=new Map();
+ for(const f of filas.filter(x=>x.loteId)){
+   if(!grupos.has(f.loteId))grupos.set(f.loteId,[]);
+   grupos.get(f.loteId).push(f);
+ }
+ if(!grupos.size)d._body.append(text('p','Sin lotes de pago registrados.'));
+ for(const [loteId,items] of grupos){
+   const box=node('details',{},text('summary','Lote '+loteId+' · '+items.length+' rendición(es)'+(items.every(x=>x.pagado)?' · Confirmado':'')));
+   const fecha=field('Fecha efectiva de transferencia',{type:'date',required:true});
+   const controles=[];
+   box.append(fecha.wrap,button('Descargar XLS del lote',async()=>descargarLoteRendiciones(await api('rendicionPagoDescargarLote',{loteId}))));
+   for(const f of items){
+     for(const [concepto,monto] of Object.entries(f.partidas)){
+       if(f.confirmadas.includes(concepto))continue;
+       const resultado=field('Resultado',{options:[['','Pendiente'],['confirmada','Confirmada'],['rechazada','Rechazada']]},f.rechazadas[concepto]?'rechazada':'');
+       const referencia=field('Referencia bancaria o motivo',{maxLength:200},f.rechazadas[concepto]||'');
+       controles.push({id:f.id,concepto,resultado,referencia});
+       box.append(node('section',{class:'doccard'},text('strong',f.nombre+' · '+f.grupo+' · '+concepto+' · $'+monto.toLocaleString('es-CL')),resultado.wrap,referencia.wrap));
+     }
+   }
+   if(controles.length)box.append(button('Guardar resultado del banco',async()=>{
+     const seleccion=controles.filter(x=>x.resultado.input.value).map(x=>({id:x.id,
+       concepto:x.concepto,estado:x.resultado.input.value,referencia:x.referencia.input.value}));
+     await api('rendicionPagoConfirmarLote',{loteId,fecha:fecha.input.value,seleccion});
+     d.close();void cargarEstadosPago();
+   },'primary'));
+   d._body.append(box);
+ }
+}
+function accesoLiquidacion(token){
+ onAuthStateChanged(auth,async user=>{
+   state.user=user;
+   const main=node('main',{class:'wrap'}), panel=node('section',{class:'panel'}),status=text('p','','notice');
+   main.append(panel,status);document.body.replaceChildren(main);
+   if(!user){
+     const correo=field('Correo',{type:'email',required:true});
+     const clave=field('Contraseña',{type:'password',required:true});
+     const form=node('form',{},correo.wrap,clave.wrap,node('button',{type:'submit',class:'btn primary',text:'Ingresar'}));
+     panel.append(text('h1','Firma de liquidación de honorarios'),form);
+     form.onsubmit=async ev=>{
+       ev.preventDefault();
+       try{await signInWithEmailAndPassword(auth,correo.input.value.trim(),clave.input.value);}
+       catch{status.textContent='No se pudo iniciar sesión. Revisa el correo y la contraseña.';}
+       finally{clave.input.value='';}
+     };
+     return;
+   }
+   panel.append(button('Cambiar de cuenta',()=>signOut(auth)));
+   try{
+     const r=await api('liquidacionPublicGet',{token}),p=r.detalle,b=p.beneficiario;
+     const clp=n=>'$'+Number(n||0).toLocaleString('es-CL');
+     panel.append(text('h1','Liquidación de honorarios y rendición'),
+       text('p','Folio '+r.folio+' · Versión '+r.version+' · Negocio '+b.numeroNegocio),
+       text('p',b.nombre+' · '+b.banco+' · '+b.tipoCuenta+' · cuenta terminada en '+b.cuenta));
+     for(const [label,value] of [
+       ['Honorarios brutos',clp(p.bruto)],['Líquido según boleta',clp(p.liquido)],['Equipamiento',clp(p.equipo)],
+       ['CLP recibidos',clp(p.recibidoCLP)],['Saldo CLP',clp(p.saldoCLP)],['USD recibidos',p.recibidoUSD],
+       ['Saldo USD',p.saldoUSD],['Tipo de cambio CLP/USD',p.tipoCambioUSD??'—'],['Ajuste USD en CLP',clp(p.ajusteUSD)],
+       ['Honorarios a transferir',clp(p.honorarios)],['Reembolso',clp(p.reembolso)],['Total a transferir',clp(p.neto)]
+     ])panel.append(text('p',label+' · '+value));
+     const check=node('input',{type:'checkbox'}), firma=capturaFirma();
+     panel.append(node('label',{},check,' Acepto esta liquidación y sus datos de transferencia.'),firma.element,
+       button('Firmar liquidación',async()=>{
+         if(!check.checked||!firma.value())throw new Error('Confirma la aceptación y dibuja tu firma.');
+         await api('liquidacionPublicSign',{token,acepto:true,firma:firma.value()});
+         panel.replaceChildren(text('h1','Liquidación firmada'),text('p','Recibirás una copia firmada por correo.'));
+       },'primary'));
+   }catch(e){status.textContent=e.message;}
+ });
+}
+const liquidacionToken=location.hash.match(/^#firmar-liquidacion=([a-f0-9]{64})$/)?.[1];
 const manualToken=location.hash.match(/^#firmar-manual=([a-f0-9]{48})$/)?.[1];
 const contratoToken=location.hash.match(/^#firmar-contrato=([a-f0-9]{48})$/)?.[1];
-const token=location.hash.match(/^#firmar-guia=([a-f0-9]{32,64})$/)?.[1];if(manualToken||contratoToken||token)accesoFirma({auth,onAuthStateChanged,signInWithEmailAndPassword,signOut,state,node,text,button},async()=>{await api('firmaAcceso');if(manualToken)await documentosNuevos.firmarManual(manualToken);else if(contratoToken)await firmarContrato(contratoToken);else await publicSign(token);});else init();
+const token=location.hash.match(/^#firmar-guia=([a-f0-9]{32,64})$/)?.[1];if(liquidacionToken)accesoLiquidacion(liquidacionToken);else if(manualToken||contratoToken||token)accesoFirma({auth,onAuthStateChanged,signInWithEmailAndPassword,signOut,state,node,text,button},async()=>{await api('firmaAcceso');if(manualToken)await documentosNuevos.firmarManual(manualToken);else if(contratoToken)await firmarContrato(contratoToken);else await publicSign(token);});else init();
