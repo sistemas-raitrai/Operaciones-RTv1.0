@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
@@ -457,6 +458,102 @@
     #auditoriaIndividual .ren-importe { text-align:right; font-variant-numeric:tabular-nums }
     #auditoriaIndividual #ajustesGastos .card { padding:0; border:0; box-shadow:none }
     #auditoriaIndividual #ajustesGastos h3 { display:none }
+
+    #auditoriaIndividual {
+      --ren-borde: #d7e3ef;
+      --ren-tinta: #182d45;
+      --ren-azul: #12648e;
+      color: var(--ren-tinta);
+      min-width: 0;
+    }
+    #auditoriaIndividual .ren-seccion {
+      border: 1px solid var(--ren-borde);
+      border-radius: 14px;
+      padding: clamp(.8rem, 2vw, 1.4rem);
+      box-shadow: 0 2px 8px #18334f0d;
+    }
+    #auditoriaIndividual .ren-seccion h3 {
+      font-size: 1.08rem;
+      margin-bottom: .95rem;
+    }
+    #auditoriaIndividual .ren-tabla {
+      border: 1px solid var(--ren-borde);
+      border-radius: 10px;
+      max-width: 100%;
+    }
+    #auditoriaIndividual .ren-grilla--gastos { min-width: 62rem; }
+    #auditoriaIndividual .ren-grilla--abonos,
+    #auditoriaIndividual .ren-grilla--documentos { min-width: 44rem; }
+    #auditoriaIndividual .ren-grilla th {
+      background: #edf4fb;
+      color: #203d58;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    #auditoriaIndividual .ren-grilla th,
+    #auditoriaIndividual .ren-grilla td {
+      padding: .65rem .75rem;
+      font-size: .85rem;
+      line-height: 1.4;
+      overflow-wrap: anywhere;
+    }
+    #auditoriaIndividual .ren-grilla tbody tr:nth-child(even) { background: #f8fbfe; }
+    #auditoriaIndividual .ren-grilla tbody tr:focus-within { background: #eef6fc; }
+    #auditoriaIndividual .ren-grilla tbody tr:last-child td { border-bottom: 0; }
+    #auditoriaIndividual .ren-grilla td.ren-cifra {
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    #auditoriaIndividual .ren-grilla--gastos td:first-child { white-space: nowrap; }
+    #auditoriaIndividual .ren-grilla a { color: #075985; font-weight: 650; }
+    #auditoriaIndividual .ren-detalle-estado { display: grid; gap: .3rem; }
+    #auditoriaIndividual .ren-estado {
+      display: inline-block;
+      justify-self: start;
+      padding: .2rem .55rem;
+      border-radius: 8px;
+      font-weight: 650;
+      background: #ecf0f5;
+      color: #374151;
+    }
+    #auditoriaIndividual .ren-estado--correcto { background: #e1f4ea; color: #16543b; }
+    #auditoriaIndividual .ren-estado--pendiente { background: #fff1d8; color: #72450e; }
+    #auditoriaIndividual .ren-acciones {
+      display: grid;
+      gap: .35rem;
+      min-width: 6.25rem;
+      justify-items: start;
+    }
+    #auditoriaIndividual .ren-acciones button {
+      min-height: 34px;
+      margin: 0;
+      background: var(--ren-azul);
+      color: white;
+      border: 1px solid var(--ren-azul);
+      line-height: 1.2;
+      white-space: normal;
+    }
+    #auditoriaIndividual .ren-acciones button.ren-anular {
+      color: #98282b;
+      background: #fff;
+      border-color: #e5afb3;
+    }
+    #auditoriaIndividual .ren-edicion {
+      display: grid;
+      gap: .5rem;
+      width: min(18rem, 70vw);
+      box-sizing: border-box;
+      padding: .7rem;
+      border: 1px solid var(--ren-borde);
+      border-radius: 8px;
+      background: #fff;
+    }
+    #auditoriaIndividual .ren-edicion input,
+    #auditoriaIndividual .ren-edicion select { min-width: 0; }
+    #auditoriaIndividual :focus-visible { outline: 2px solid var(--ren-azul); outline-offset: 2px; }
+    @media (max-width: 700px) {
+      #auditoriaIndividual .ren-acciones button { min-height: 44px; }
+    }
   </style>
 
 </head>
@@ -466,209 +563,212 @@
   <div id="rendicionesRoot" class="page" data-mode="sistema">
     <h2 style="margin:.4rem 0 0;">RENDICIÓN DE COORDINADORES</h2>
 
-    <!-- Filtros básicos -->
-    <div class="toolbar">
-      <label for="filtroAnoOperativo">Año operativo</label>
-      <select id="filtroAnoOperativo"></select>
-      <input id="filtroCoord" type="search" placeholder="COORDINADOR(A)" list="dl-coords" />
-      <datalist id="dl-coords"></datalist>
+<!-- Filtros básicos -->
+<div class="toolbar">
+  <label for="filtroAnoOperativo">Año operativo</label>
+  <select id="filtroAnoOperativo"></select>
+  <input id="filtroCoord" type="search" placeholder="COORDINADOR(A)" list="dl-coords" />
+  <datalist id="dl-coords"></datalist>
 
-      <input id="filtroGrupo" type="text" placeholder="GRUPO (ID / Nº NEGOCIO)" list="dl-grupos" />
-      <datalist id="dl-grupos"></datalist>
+  <input id="filtroGrupo" type="text" placeholder="GRUPO (ID / Nº NEGOCIO)" list="dl-grupos" />
+  <datalist id="dl-grupos"></datalist>
 
-      <input id="filtroNombreGrupo" type="text" placeholder="NOMBRE DEL GRUPO" list="dl-grupos-nombre" />
-      <datalist id="dl-grupos-nombre"></datalist>
+  <input id="filtroNombreGrupo" type="text" placeholder="NOMBRE DEL GRUPO" list="dl-grupos-nombre" />
+  <datalist id="dl-grupos-nombre"></datalist>
 
-      <button id="btnCargar" class="primary">CARGAR</button>
-      <button id="btnLimpiarFiltros" class="primary">LIMPIAR</button>
-      <span class="tag" id="pagInfo"></span>
+  <button id="btnCargar" class="primary">CARGAR</button>
+  <button id="btnLimpiarFiltros" class="primary">LIMPIAR</button>
+  <span class="tag" id="pagInfo"></span>
+</div>
+
+<!-- Datos del grupo -->
+<div class="card">
+  <h3>Datos del grupo</h3>
+  <div class="grupo-grid">
+    <div>
+      <span class="label">Grupo</span>
+      <span id="infoGrupo">—</span>
+    </div>
+    <div>
+      <span class="label">Coordinador(a)</span>
+      <span id="infoCoord">—</span>
+    </div>
+    <div>
+      <span class="label">Destino</span>
+      <span id="infoDestino">—</span>
+    </div>
+    <div>
+      <span class="label">Pax total</span>
+      <span id="infoPax">—</span>
+    </div>
+    <div>
+      <span class="label">Programa</span>
+      <span id="infoPrograma">—</span>
+    </div>
+    <div>
+      <span class="label">Fechas</span>
+      <span id="infoFechas">—</span>
+    </div>
+  </div>
+</div>
+
+<section id="auditoriaIndividual" hidden></section>
+
+<div id="accionesActa" class="toolbar" hidden style="display:none">
+  <button id="btnImprimirRendicion">Imprimir acta</button>
+</div>
+<div id="ajustesYDocumentos" hidden>
+<details id="ajustesGastos"><summary>Ajustes de gastos</summary>
+<!-- Descuentos de rendición -->
+<div class="card">
+  <h3>Ajustes de gastos</h3>
+  <p class="muted" style="margin-bottom:.6rem;">
+    Estos descuentos se restan de los gastos aprobados del coordinador.
+  </p>
+
+  <table class="finanzas" id="tblDescuentos">
+    <thead>
+      <tr>
+        <th>Motivo</th>
+        <th>Monto (CLP)</th>
+        <th>Acciones</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+
+<div class="seccion-form">
+  <h4>Agregar descuento</h4>
+
+  <div class="descuento-row">
+    <div class="form-item descuento-monto">
+      <label for="nuevoDescMonto">Monto (CLP)</label>
+      <input
+        id="nuevoDescMonto"
+        type="number"
+        min="0"
+        step="1000"
+        class="input-field mono"
+      />
     </div>
 
-    <!-- Datos del grupo -->
-    <div class="card">
-      <h3>Datos del grupo</h3>
-      <div class="grupo-grid">
-        <div>
-          <span class="label">Grupo</span>
-          <span id="infoGrupo">—</span>
-        </div>
-        <div>
-          <span class="label">Coordinador(a)</span>
-          <span id="infoCoord">—</span>
-        </div>
-        <div>
-          <span class="label">Destino</span>
-          <span id="infoDestino">—</span>
-        </div>
-        <div>
-          <span class="label">Pax total</span>
-          <span id="infoPax">—</span>
-        </div>
-        <div>
-          <span class="label">Programa</span>
-          <span id="infoPrograma">—</span>
-        </div>
-        <div>
-          <span class="label">Fechas</span>
-          <span id="infoFechas">—</span>
-        </div>
-      </div>
+    <div class="form-item descuento-motivo">
+      <label for="nuevoDescMotivo">Motivo / asunto</label>
+      <input
+        id="nuevoDescMotivo"
+        type="text"
+        class="input-field"
+      />
     </div>
 
-    <section id="auditoriaIndividual" hidden></section>
+    <button
+      id="btnAgregarDesc"
+      class="btn-accion primary descuento-btn"
+      type="button"
+    >
+      Agregar descuento
+    </button>
+  </div>
+</div>
 
-    <div id="accionesActa" class="toolbar" hidden style="display:none">
-      <button id="btnImprimirRendicion">Imprimir acta</button>
-    </div>
-    <div id="ajustesYDocumentos" hidden>
-    <details id="ajustesGastos"><summary>Ajustes de gastos</summary>
-    <!-- Descuentos de rendición -->
-    <div class="card">
-      <h3>Ajustes de gastos</h3>
-      <p class="muted" style="margin-bottom:.6rem;">
-        Estos descuentos se restan de los gastos aprobados del coordinador.
-      </p>
+<div class="toolbar">
+</div>
 
-      <table class="finanzas" id="tblDescuentos">
-        <thead>
-          <tr>
-            <th>Motivo</th>
-            <th>Monto (CLP)</th>
-            <th>Acciones</th>
-          </tr>
-        </thead>
-        <tbody></tbody>
-      </table>
+</details>
+<div hidden style="display:none">
+<!-- Documentos del coordinador -->
+<div class="card">
+  <h3>Documentos del coordinador</h3>
 
-    <div class="seccion-form">
-      <h4>Agregar descuento</h4>
-
-      <div class="descuento-row">
-        <div class="form-item descuento-monto">
-          <label for="nuevoDescMonto">Monto (CLP)</label>
+  <table class="finanzas docs-table">
+    <thead>
+      <tr>
+        <th>Documento</th>
+        <th>Estado</th>
+        <th>Monto real</th>
+        <th>OK</th>
+      </tr>
+    </thead>
+    <tbody>
+      <!-- TRANSFERENCIA CLP -->
+      <tr>
+        <td><strong>Transferencia CLP</strong></td>
+        <td id="celdaEstadoTransf">
+          <!-- Si aplica: link VER; si no aplica: "NO APLICA" -->
+          <a id="linkComprobante" href="#" target="_blank" rel="noopener" class="link-doc">—</a>
+        </td>
+        <td>
           <input
-            id="nuevoDescMonto"
+            id="montoDevueltoCLP" hidden
             type="number"
             min="0"
             step="1000"
             class="input-field mono"
           />
-        </div>
+        </td>
+        <td style="text-align:center;">
+          <input type="checkbox" id="chkComprobanteOk" />
+        </td>
+      </tr>
 
-        <div class="form-item descuento-motivo">
-          <label for="nuevoDescMotivo">Motivo / asunto</label>
+      <!-- CONSTANCIA USD -->
+      <tr>
+        <td><strong>Constancia USD / transferencia coord.</strong></td>
+        <td id="celdaEstadoConstancia">
+          <a id="linkTransferencia" href="#" target="_blank" rel="noopener" class="link-doc">—</a>
+        </td>
+        <td>
           <input
-            id="nuevoDescMotivo"
-            type="text"
-            class="input-field"
+            id="montoDevueltoUSD" hidden
+            type="number"
+            step="0.01"
+            min="0"
+            class="input-field mono"
           />
-        </div>
+        </td>
+        <td style="text-align:center;">
+          <input type="checkbox" id="chkTransferenciaOk" />
+        </td>
+      </tr>
 
-        <button
-          id="btnAgregarDesc"
-          class="btn-accion primary descuento-btn"
-          type="button"
-        >
-          Agregar descuento
-        </button>
-      </div>
-    </div>
+      <!-- BOLETA / DOC SII -->
+      <tr>
+        <td><strong>Boleta / doc. SII</strong></td>
+        <td id="celdaEstadoBoleta">
+          <a id="linkBoleta" href="#" target="_blank" rel="noopener" class="link-doc">—</a>
+        </td>
+        <td class="muted" style="font-size:.8rem;">Sin monto asociado</td>
+        <td style="text-align:center;">
+          <input type="checkbox" id="chkBoletaOk" />
+        </td>
+      </tr>
+    </tbody>
+  </table>
 
-    <div class="toolbar">
-    </div>
+  <p class="muted" style="margin-top:.6rem;font-size:.8rem;">
+    * “NO APLICA” se usa cuando ese documento no corresponde para este grupo
+    (por ejemplo, sin devolución en USD o sin transferencia CLP).
+  </p>
 
-    </details>
-    <div hidden style="display:none">
-    <!-- Documentos del coordinador -->
-    <div class="card">
-      <h3>Documentos del coordinador</h3>
+  <button id="btnGuardarDocs" class="btn-accion primary">
+    Guardar estado de documentos
+  </button>
 
-      <table class="finanzas docs-table">
-        <thead>
-          <tr>
-            <th>Documento</th>
-            <th>Estado</th>
-            <th>Monto real</th>
-            <th>OK</th>
-          </tr>
-        </thead>
-        <tbody>
-          <!-- TRANSFERENCIA CLP -->
-          <tr>
-            <td><strong>Transferencia CLP</strong></td>
-            <td id="celdaEstadoTransf">
-              <!-- Si aplica: link VER; si no aplica: "NO APLICA" -->
-              <a id="linkComprobante" href="#" target="_blank" rel="noopener" class="link-doc">—</a>
-            </td>
-            <td>
-              <input
-                id="montoDevueltoCLP" hidden
-                type="number"
-                min="0"
-                step="1000"
-                class="input-field mono"
-              />
-            </td>
-            <td style="text-align:center;">
-              <input type="checkbox" id="chkComprobanteOk" />
-            </td>
-          </tr>
-
-          <!-- CONSTANCIA USD -->
-          <tr>
-            <td><strong>Constancia USD / transferencia coord.</strong></td>
-            <td id="celdaEstadoConstancia">
-              <a id="linkTransferencia" href="#" target="_blank" rel="noopener" class="link-doc">—</a>
-            </td>
-            <td>
-              <input
-                id="montoDevueltoUSD" hidden
-                type="number"
-                step="0.01"
-                min="0"
-                class="input-field mono"
-              />
-            </td>
-            <td style="text-align:center;">
-              <input type="checkbox" id="chkTransferenciaOk" />
-            </td>
-          </tr>
-
-          <!-- BOLETA / DOC SII -->
-          <tr>
-            <td><strong>Boleta / doc. SII</strong></td>
-            <td id="celdaEstadoBoleta">
-              <a id="linkBoleta" href="#" target="_blank" rel="noopener" class="link-doc">—</a>
-            </td>
-            <td class="muted" style="font-size:.8rem;">Sin monto asociado</td>
-            <td style="text-align:center;">
-              <input type="checkbox" id="chkBoletaOk" />
-            </td>
-          </tr>
-        </tbody>
-      </table>
-
-      <p class="muted" style="margin-top:.6rem;font-size:.8rem;">
-        * “NO APLICA” se usa cuando ese documento no corresponde para este grupo
-        (por ejemplo, sin devolución en USD o sin transferencia CLP).
-      </p>
-
-      <button id="btnGuardarDocs" class="btn-accion primary">
-        Guardar estado de documentos
-      </button>
-
-    </div>
+</div>
 
 
-    </div>
-    </div>
+</div>
+</div>
+
   </div>
 
   <!-- Hoja de impresión -->
+
   <div id="printActa"></div>
   <div id="printSheet" style="display:none;"></div>
 
   <!-- Carga encabezado + firebase + lógica -->
+
   <script type="module">
     (async () => {
       try {
@@ -682,6 +782,8 @@
       console.log('✅ rendiciones_coordinadores.js cargado');
     })();
   </script>
+
   <script type="module" src="firebase-init.js" defer></script>
+
 </body>
 </html>
