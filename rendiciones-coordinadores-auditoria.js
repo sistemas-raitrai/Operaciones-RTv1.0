@@ -124,14 +124,14 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
     let actaActual;
     async function abrirActa(descargar, ventana) {
       const {seleccion} = actaActual;
-      const version = Number(versionActa.value);
+      const version = Number(versionActa.value) || undefined;
       const archivo = await api('rendicionActaLeer',{...seleccion,version});
       const bytes = Uint8Array.from(atob(archivo.base64),caracter => caracter.charCodeAt(0));
       const url = URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
       if (descargar) {
         const enlace = nodo('a');
         enlace.href = url;
-        enlace.download = 'acta-rendicion-'+seleccion.grupoId+'-v'+version+'.pdf';
+        enlace.download = 'acta-rendicion-'+seleccion.grupoId+'-v'+archivo.version+'.pdf';
         enlace.click();
       } else ventana.location.replace(url);
       setTimeout(()=>URL.revokeObjectURL(url),60000);
@@ -188,13 +188,13 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
       try {
         if (sincronizar) await seleccionar?.(seleccion.coordinadorId);
         if (!seleccion.coordinadorId || turno !== generacion) return;
-        const {ficha,huella,aprobado,aprobacionVigente} = await api('rendicionConsultar',seleccion);
+        const {ficha,huella,aprobado,aprobacionVigente,actaRecuperable} = await api('rendicionConsultar',seleccion);
         if (turno !== generacion || grupoId !== grupo) return;
         const x = window.scrollX, y = window.scrollY;
         actualizarActa?.({ficha, aprobado:aprobado?.pago || aprobado?.lotePagoId || aprobacionVigente ? aprobado : null}, conservar);
         contenido.replaceChildren();
         pintar(ficha,huella,aprobado,seleccion,aprobacionVigente);
-        actaActual = aprobado?.actaVersion ? {seleccion,version:aprobado.actaVersion} : null;
+        actaActual = aprobado?.actaVersion || actaRecuperable ? {seleccion,version:aprobado?.actaVersion || 0} : null;
         versionActa.replaceChildren();
         for (let version = Number(actaActual?.version || 0); version >= 1; version--) {
           versionActa.append(new Option('Acta v'+version,String(version)));
