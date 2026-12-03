@@ -1,4 +1,4 @@
-import { abrirPagoRendicion } from './control-coordinadores-pago-rendicion-ui.js?v=20261203-integral';
+import { abrirPagoRendicion } from './control-coordinadores-pago-rendicion-ui.js?v=20261203-pago-acta';
 import {instalarEdicion} from './control-coordinadores-edicion-ui.js?v=20261118-v18';
 import {instalarFiltros} from './control-coordinadores-filtros-ui.js?v=20261118-v18';
 import {accesoFirma} from './control-coordinadores-acceso-ui.js?v=20261118-v18';
@@ -94,20 +94,25 @@ function prepararFiltroPagos() {
   if (activo) void cargarEstadosPago();
 }
 function render(){if(!state.user||!$('cards'))return;prepararFiltroPagos();$('period').textContent=`Período: 01 MARZO ${state.ano} a 01 MARZO ${state.ano+1} (fecha final excluida)`;const filtro=norm($('coordBuscar').value),all=$('showAll').checked;const visibles=filtros.filtrar(state.personas.filter(c=>all||state.travelError||state.loading||operacion.activo(c)),$('coordBuscar').value).filter(c=>!soloPagos() || estadosPago.some(x=>x.coordinadorId===c.id &&
- x.estado!=='exportado' && state.viajes.some(g=>g.id===x.grupoId)))
+ state.viajes.some(g=>g.id===x.grupoId)))
  .sort((a,b)=>U(a.nombre).localeCompare(U(b.nombre),'es'));
  state.filtrados=visibles;filtros.pintar();$('cards').replaceChildren();$('count').textContent=`${visibles.length} coordinadores${all||state.travelError||state.loading?' del catálogo':' del año seleccionado'}`;
  for(const c of visibles){const card=node('article',{class:'person'}),photo=node('div',{class:'thumb'});if(/^https:\/\//i.test(c.fotoURL||'')){const img=node('img',{src:c.fotoURL,alt:U(c.nombre),loading:'lazy'});img.onerror=()=>photo.replaceChildren(text('span','Sin foto'));photo.append(img);}else photo.append(text('span','Sin foto'));const info=node('div',{class:'person-info'},text('strong',U(c.nombre)),text('div','RUT: '+(U(c.rut)||'—')));
   const email=T(c.correo).toLowerCase();info.append(node('div',{},email?node('a',{href:'mailto:'+email,text:email}):'Sin correo'));
   let telefono=T(c.telefono),digits=telefono.replace(/\D/g,'');if(digits.length===9)digits='56'+digits;info.append(node('div',{},digits?node('a',{href:'https://wa.me/'+digits,target:'_blank',rel:'noopener noreferrer',text:telefono||digits}):'Sin teléfono'),text('div','Talla de polera: '+(U(c.tallaPolera)||'Sin informar')),text('div','Ciudad: '+(U(c.ciudadResidencia)||'Sin informar')),text('div','Celular: '+(U(c.celularMarcaModelo)||'Sin informar')));
-  card.append(node('div',{class:'person-top'},photo,info));const agenda=node('div',{class:'agenda'},text('h3','Viajes '+state.ano));const gs=state.viajes.filter(g=>g.asignaciones.has(c.id));if(state.loading)agenda.append(text('p','Cargando viajes…','mini'));else if(state.travelError)agenda.append(text('p','Viajes sin verificar.','mini'));else if(!gs.length)agenda.append(text('p','Sin viajes asignados registrados.','mini'));else gs.forEach(g=>agenda.append(tripNode(g,g.asignaciones.get(c.id))));
+  card.append(node('div',{class:'person-top'},photo,info));const agenda=node('div',{class:'agenda'},text('h3','Viajes '+state.ano));const gs=state.viajes.filter(g=>g.asignaciones.has(c.id));if(state.loading)agenda.append(text('p','Cargando viajes…','mini'));else if(state.travelError)agenda.append(text('p','Viajes sin verificar.','mini'));else if(!gs.length)agenda.append(text('p','Sin viajes asignados registrados.','mini'));else gs.forEach(g=>{
+    const viaje=tripNode(g,g.asignaciones.get(c.id));
+    const pago=estadosPago.find(x=>x.coordinadorId===c.id&&x.grupoId===g.id);
+    if(pago && puedeGestionarPagos()){
+      const exportado=pago.estado==='exportado';
+      viaje.classList.add(exportado?'trip-pago-exportado':'trip-pago-listo');
+      viaje.append(text('span',exportado?'Exportado · pendiente de confirmación':
+        pago.estado==='postergado'?'Pendiente de exportar':'Listo para revisar y pagar','pill '+(exportado?'warn':'ok')));
+    }
+    agenda.append(viaje);
+  });
   agenda.append(operacion.agenda(c),filtros.tarjeta(c));const docs=c.documentosControl||{},faltan=['antecedentes','inhabilidad'].filter(k=>vigente(docs[k]).cls!=='ok').length;agenda.append(text('span',faltan?`${faltan} certificados obligatorios por revisar`:'Certificados obligatorios vigentes','pill '+(faltan?'warn':'ok')));card.append(agenda,node('div',{class:'actions'},button('Ver datos',()=>verDatos(c),'small'),button('Editar datos',()=>editPerson(c),'small'),button('Preparar entrega',()=>prepare(c),'small primary'),button('Documentos y anexos',()=>documents(c),'small blue'),button('Ver viajes anteriores',()=>pastTrips(c),'small')));if (puedeGestionarPagos()) {
    const items = estadosPago.filter(x=>x.coordinadorId===c.id && gs.some(g=>g.id===x.grupoId));
-   const listos = items.filter(x=>x.estado!=='exportado');
-   if (listos.length) {
-     card.style.borderColor = '#33835b';
-     agenda.append(text('span',listos.length+' rendición(es) para revisión de pago','pill ok'));
-   }
    const viajesPago = items.length ? gs.filter(g=>items.some(x=>x.grupoId===g.id)) : gs;
    card.querySelector('.actions').append(button('Revisar y ejecutar pago',()=>abrirPagoRendicion({
      api,modal,c,gs:viajesPago,viajesContinuidad:gs.map(g=>({
@@ -382,48 +387,6 @@ async function bandejaPagos(modo){
    d._body.append(box);
  }
 }
-function accesoLiquidacion(token){
- onAuthStateChanged(auth,async user=>{
-   state.user=user;
-   const main=node('main',{class:'wrap'}), panel=node('section',{class:'panel'}),status=text('p','','notice');
-   main.append(panel,status);document.body.replaceChildren(main);
-   if(!user){
-     const correo=field('Correo',{type:'email',required:true});
-     const clave=field('Contraseña',{type:'password',required:true});
-     const form=node('form',{},correo.wrap,clave.wrap,node('button',{type:'submit',class:'btn primary',text:'Ingresar'}));
-     panel.append(text('h1','Firma de liquidación de honorarios'),form);
-     form.onsubmit=async ev=>{
-       ev.preventDefault();
-       try{await signInWithEmailAndPassword(auth,correo.input.value.trim(),clave.input.value);}
-       catch{status.textContent='No se pudo iniciar sesión. Revisa el correo y la contraseña.';}
-       finally{clave.input.value='';}
-     };
-     return;
-   }
-   panel.append(button('Cambiar de cuenta',()=>signOut(auth)));
-   try{
-     const r=await api('liquidacionPublicGet',{token}),p=r.detalle,b=p.beneficiario;
-     const clp=n=>'$'+Number(n||0).toLocaleString('es-CL');
-     panel.append(text('h1','Liquidación de honorarios y rendición'),
-       text('p','Folio '+r.folio+' · Versión '+r.version+' · Negocio '+b.numeroNegocio),
-       text('p',b.nombre+' · '+b.banco+' · '+b.tipoCuenta+' · cuenta terminada en '+b.cuenta));
-     for(const [label,value] of [
-       ['Honorarios brutos',clp(p.bruto)],['Líquido según boleta',clp(p.liquido)],['Equipamiento',clp(p.equipo)],
-       ['CLP recibidos',clp(p.recibidoCLP)],['Saldo CLP',clp(p.saldoCLP)],['USD recibidos',p.recibidoUSD],
-       ['Saldo USD',p.saldoUSD],['Tipo de cambio CLP/USD',p.tipoCambioUSD??'—'],['Ajuste USD en CLP',clp(p.ajusteUSD)],
-       ['Honorarios a transferir',clp(p.honorarios)],['Reembolso',clp(p.reembolso)],['Total a transferir',clp(p.neto)]
-     ])panel.append(text('p',label+' · '+value));
-     const check=node('input',{type:'checkbox'}), firma=capturaFirma();
-     panel.append(node('label',{},check,' Acepto esta liquidación y sus datos de transferencia.'),firma.element,
-       button('Firmar liquidación',async()=>{
-         if(!check.checked||!firma.value())throw new Error('Confirma la aceptación y dibuja tu firma.');
-         await api('liquidacionPublicSign',{token,acepto:true,firma:firma.value()});
-         panel.replaceChildren(text('h1','Liquidación firmada'),text('p','Recibirás una copia firmada por correo.'));
-       },'primary'));
-   }catch(e){status.textContent=e.message;}
- });
-}
-const liquidacionToken=location.hash.match(/^#firmar-liquidacion=([a-f0-9]{64})$/)?.[1];
 const manualToken=location.hash.match(/^#firmar-manual=([a-f0-9]{48})$/)?.[1];
 const contratoToken=location.hash.match(/^#firmar-contrato=([a-f0-9]{48})$/)?.[1];
-const token=location.hash.match(/^#firmar-guia=([a-f0-9]{32,64})$/)?.[1];if(liquidacionToken)accesoLiquidacion(liquidacionToken);else if(manualToken||contratoToken||token)accesoFirma({auth,onAuthStateChanged,signInWithEmailAndPassword,signOut,state,node,text,button},async()=>{await api('firmaAcceso');if(manualToken)await documentosNuevos.firmarManual(manualToken);else if(contratoToken)await firmarContrato(contratoToken);else await publicSign(token);});else init();
+const token=location.hash.match(/^#firmar-guia=([a-f0-9]{32,64})$/)?.[1];if(manualToken||contratoToken||token)accesoFirma({auth,onAuthStateChanged,signInWithEmailAndPassword,signOut,state,node,text,button},async()=>{await api('firmaAcceso');if(manualToken)await documentosNuevos.firmarManual(manualToken);else if(contratoToken)await firmarContrato(contratoToken);else await publicSign(token);});else init();
