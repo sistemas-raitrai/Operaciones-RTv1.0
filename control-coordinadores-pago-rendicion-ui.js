@@ -17,6 +17,7 @@ const bancos = new Map(Object.entries({
 
 export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualizar,abrirEquipamiento}) {
   const dlg = modal('Revisar y ejecutar pago · '+c.nombre);
+  dlg.classList.add('pago-rendicion');
   const viaje = document.createElement('select');
   viaje.setAttribute('aria-label','Viaje de la rendición');
   viaje.replaceChildren(new Option('Selecciona un viaje',''),
@@ -24,15 +25,18 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
   const aviso = document.createElement('p');
   aviso.setAttribute('role','status');
   const detalle = document.createElement('div');
-  dlg._body.append(viaje,aviso,detalle);
+  const selector = document.createElement('label');
+  selector.className = 'pago-viaje';
+  selector.append('Viaje de la rendición',viaje);
+  aviso.className = 'pago-aviso';
+  detalle.className = 'pago-detalle';
+  dlg._body.append(selector,aviso,detalle);
   let seccion = detalle;
   const bloque = (titulo,principal=false)=>{
     const panel = document.createElement('section');
-    panel.className = 'delivery';
-    panel.style.marginTop = '12px';
+    panel.className = 'pago-bloque';
     const encabezado = document.createElement('h3');
     encabezado.textContent = titulo;
-    encabezado.style.margin = '0 0 .75rem';
     panel.append(encabezado);
     if (principal) detalle.prepend(panel);
     else detalle.append(panel);
@@ -50,7 +54,8 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
   function campo(nombre,valor='',tipo='text',paso='1') {
     const p = document.createElement('p');
     const etiqueta = document.createElement('label');
-    etiqueta.textContent = nombre+' ';
+    p.className = 'pago-campo';
+    etiqueta.textContent = nombre;
     const input = document.createElement('input');
     input.type = tipo;
     if (tipo === 'number') { input.min = '0'; input.step = paso; }
@@ -84,7 +89,7 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
     const ids = {grupoId:viaje.value,coordinadorId:c.id};
     if (!ids.grupoId) return;
     try {
-      const {aprobado,beneficiario,actualizado,base,huella,material} = await api('rendicionPagoConsultar',ids);
+      const {aprobado,beneficiario,actualizado,base,huella,material,liquidacionEstado} = await api('rendicionPagoConsultar',ids);
       if (turno !== secuencia || !dlg.open) return;
       const datos = {...ids,aprobadoEn:aprobado.aprobadoEn};
       const documentos = bloque('Boleta y respaldos');
@@ -152,7 +157,7 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
           if (!(monto>0)) continue;
           const registro = aprobado.transferenciasPago?.[concepto];
           linea(concepto+' · '+clp.format(monto)+(registro?' · Confirmada: '+registro.referencia:''));
-          if (!registro) registrar(false,()=>({}),concepto);
+          if (!registro && !x.liquidacionId) registrar(false,()=>({}),concepto);
         }
         return;
       }
@@ -161,13 +166,20 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
         return;
       }
       linea('Beneficiario: '+beneficiario.nombre+' · '+beneficiario.banco+' · '+beneficiario.tipoCuenta);
+      linea('RUT '+beneficiario.rut+' · Cuenta '+beneficiario.cuenta+' · '+beneficiario.correo);
       linea('Devolución esperada antes de lo recibido: '+clp.format(base.saldos.CLP)+' · USD '+usd.format(base.saldos.USD));
-      const anexo = bloque('1. Revisar Anexo 1',true);
+      const anexo = bloque('1. Equipamiento y Anexo 1',true);
       seccion = anexo;
       documentos.querySelector('h3').textContent = '2. Boleta y respaldos';
       linea('Descuento de equipamiento: '+clp.format(base.equipo));
       if (base.equipoPendiente && abrirEquipamiento) {
-        linea('Completa la revisión de equipamiento para liberar el pago.');
+        linea('El pago queda en espera mientras haya equipamiento por resolver. Revisa el Anexo 1 o decide el cargo en el detalle.');
+        if(aprobado.esperaEquipamiento)linea('En espera de devolución · '+aprobado.esperaEquipamiento.fecha.slice(0,10));
+        else boton('Dejar en espera de devolución',async()=>{
+          await api('rendicionPagoEsperarEquipo',datos);
+          await cargar();
+          void actualizar?.();
+        });
         boton('Abrir equipamiento del coordinador',async()=>{dlg.close();abrirEquipamiento();});
       }
       const inicio = viajesContinuidad.find(g=>g.id === ids.grupoId)?.inicio;
@@ -199,6 +211,12 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
             bloque.append(fila);
             return {check,indice:item.indice};
           });
+          const marcarTodos = document.createElement('button');
+          marcarTodos.type = 'button';
+          marcarTodos.className = 'btn';
+          marcarTodos.textContent = 'Seleccionar todo el saldo disponible';
+          marcarTodos.onclick = ()=>{ for (const item of checks) item.check.checked = true; };
+          bloque.append(marcarTodos);
           bloque.append(boton('Confirmar continuidad',async()=>{
             const lineas = checks.filter(x=>x.check.checked).map(x=>x.indice);
             if (!destino.value || !lineas.length) throw new Error('Selecciona un viaje y los artículos que continúan.');
@@ -208,6 +226,14 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
           }));
           seccion.append(bloque);
         }
+      }
+      if (material.length) {
+        const detalleEquipo = document.createElement('details');
+        const tituloEquipo = document.createElement('summary');
+        tituloEquipo.textContent = 'Ver artículos y decisiones de cargo';
+        detalleEquipo.append(tituloEquipo);
+        anexo.append(detalleEquipo);
+        seccion = detalleEquipo;
       }
       for (const item of material) {
         linea(item.articulo+' · '+item.devuelto+' de '+item.unidades+' devueltos · '+
@@ -238,6 +264,7 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
       autorizarUSD.checked = Boolean(guardado.tipoCambioUSD);
       const saldo = linea('');
       const total = linea('');
+      total.className = 'pago-total';
       linea('Cuenta de origen · Transferencia Nacional de Abonos: '+base.cuentaOrigen);
       const codigoSugerido = [...bancos].find(([,nombre])=>normalizar(nombre)===normalizar(beneficiario.banco))?.[0];
       const codigo = campo('Código de banco de destino',guardado.codigo ?? codigoSugerido ?? '');
@@ -250,7 +277,21 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
         await cargar();
         void actualizar?.();
       });
-      const descargar = boton('Exportar Excel bancario (incluye los postergados)',()=>exportar(payload()));
+      const prepararFirma = boton('Generar enlace de firma',async()=>{
+        const r=await api('rendicionPagoFirmaPreparar',{...datos,...payload()});
+        if(r.firmado){aviso.textContent='Esta versión ya está firmada.';return;}
+        const url=new URL(location.href);
+        url.hash='firmar-liquidacion='+r.token;
+        const enlace=campo('Enlace para enviar al coordinador',url.href);
+        enlace.readOnly=true;
+        enlace.select();
+        try{await navigator.clipboard.writeText(url.href);aviso.textContent='Enlace copiado. Envíalo al coordinador.';}
+        catch{aviso.textContent='Copia el enlace desde el campo de firma.';}
+      });
+      linea(liquidacionEstado==='firmado'?'Liquidación firmada. Si cambias datos, vuelve a generar el enlace.':
+        liquidacionEstado==='pendiente'?'Liquidación pendiente de firma. Vuelve a abrir el viaje después de que se firme.':
+        'Genera el enlace de firma antes de exportar.');
+      const descargar = boton('Exportar esta liquidación',()=>exportar(payload()));
       const referencia = registrar(true,payload);
       const botonCero = seccion.lastElementChild;
       function previsualizar() {
@@ -271,8 +312,9 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
         total.textContent = !valido || !autorizado ? 'Total pendiente de confirmación'
           : neto<0 ? 'Los descuentos superan el monto a pagar. La rendición queda pendiente.'
           : 'Honorarios: '+clp.format(honorarios)+' · Reembolso: '+clp.format(reembolso)+' · Total: '+clp.format(neto);
-        postergar.disabled = descargar.disabled = !valido || !autorizado || neto<=0 || base.equipoPendiente;
-        botonCero.hidden = referencia.closest('p').hidden = !valido || !autorizado || neto!==0 || base.equipoPendiente;
+        prepararFirma.disabled = !valido || !autorizado || neto<0 || base.equipoPendiente;
+        postergar.disabled = descargar.disabled = prepararFirma.disabled || neto===0 || liquidacionEstado!=='firmado';
+        botonCero.hidden = referencia.closest('p').hidden = !valido || !autorizado || neto!==0 || base.equipoPendiente || liquidacionEstado!=='firmado';
       }
       for (const input of [recibidoCLP,recibidoUSD,tipoCambioUSD,autorizarUSD]) input.addEventListener('input',previsualizar);
       previsualizar();
