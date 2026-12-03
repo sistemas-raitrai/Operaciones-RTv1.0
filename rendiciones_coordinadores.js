@@ -1,4 +1,4 @@
-import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=acta-archivo1';
+import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=acta-archivo2';
 // rendiciones_coordinadores.js
 // Rendición de gastos por grupo/coordinador (basado en Revisión financiera v2)
 
