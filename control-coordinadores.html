@@ -107,6 +107,11 @@ body:has(#appView:not(.hide)) .wrap{max-width:1540px}
  .cc-toolbar .cc-dropdown:nth-of-type(1) .cc-popover{left:0;right:auto}.cc-brand strong{font-size:14px}
  #cards .person-top{padding:12px}.cc-results-head h1{font-size:21px}
 }
+.cc-pago-filtros{margin:0 0 12px}.cc-pago-opciones{display:flex;flex-wrap:wrap;gap:6px}.cc-pago-opciones .btn{flex:0 1 auto;min-height:40px}
+.cc-pago-opciones .btn[aria-pressed="true"]{background:var(--rt-navy);border-color:var(--rt-navy);color:#fff}
+.cc-pago-opciones [data-pago-filtro="pendiente"]:not([aria-pressed="true"]):not(:disabled){background:#edf9f0;color:#205633}
+.cc-pago-opciones [data-pago-filtro="pagado"]:not([aria-pressed="true"]):not(:disabled){background:#edf3ff;color:var(--rt-navy)}
+#coordPagosEstado{margin:6px 0 0}
 </style>
 </head>
 <body>
@@ -134,9 +139,6 @@ body:has(#appView:not(.hide)) .wrap{max-width:1540px}
   <div class="cc-workspace">
     <aside class="cc-sidebar" aria-label="Filtros de coordinadores">
       <details id="ccFilters" open><summary>Filtros</summary>
-        <div id="coordFiltroPagos" hidden><label class="field">Estado de pago
-          <select id="coordSoloPagos"><option value="">Todos</option><option value="pendiente">Pendientes de pago</option><option value="pagado">Ya pagados</option></select>
-        </label><span id="coordPagosEstado" role="status"></span></div>
         <div id="coordFiltros" class="coord-filtros"></div>
         <label class="cc-check mini"><input id="showAll" type="checkbox"> Mostrar todo el catálogo</label>
       </details>
@@ -145,6 +147,15 @@ body:has(#appView:not(.hide)) .wrap{max-width:1540px}
       <div class="cc-results-head"><div><h1 id="ccResultsTitle">Coordinadores</h1><p id="count" class="mini"></p><p id="period" class="mini muted"></p></div>
         <div class="row cc-pay-links"><button class="btn" type="button" id="pagosPendientesExportar">Pendientes de exportar</button><button class="btn" type="button" id="lotesPago">Lotes de pago</button></div>
       </div>
+      <div id="coordFiltroPagos" class="cc-pago-filtros">
+        <div role="group" aria-label="Filtrar por estado de pago" class="cc-pago-opciones">
+          <button class="btn" type="button" data-pago-filtro="" aria-pressed="true">Todos</button>
+          <button class="btn" type="button" data-pago-filtro="pendiente" aria-pressed="false" disabled>Pendientes de pago</button>
+          <button class="btn" type="button" data-pago-filtro="pagado" aria-pressed="false" disabled>Ya pagados</button>
+        </div>
+        <select id="coordSoloPagos" hidden aria-label="Estado de pago"><option value="">Todos</option><option value="pendiente">Pendientes de pago</option><option value="pagado">Ya pagados</option></select>
+        <p id="coordPagosEstado" class="mini" role="status"></p>
+      </div>
       <div id="cards" class="grid"></div>
     </section>
   </div>
@@ -152,5 +163,5 @@ body:has(#appView:not(.hide)) .wrap{max-width:1540px}
 </main>
 <div id="toast" class="toast hide" role="status"></div><div id="printArea"></div>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<script type="module" src="./control-coordinadores.js?v=20261204-diseno-raitrai"></script>
+<script type="module" src="./control-coordinadores.js?v=20261204-filtro-pago-rapido"></script>
 </body></html>
