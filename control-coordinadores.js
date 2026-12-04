@@ -95,6 +95,7 @@ async function cargarEstadosPago() {
   const consulta = ++consultaPagos;
   if (!puedeGestionarPagos()) return;
   const sesion = state.user?.uid;
+  $('coordPagosEstado').textContent = 'Consultando estados de pago…';
   try {
     const {estados} = await api('rendicionPagoEstados');
     if (consulta !== consultaPagos || state.user?.uid !== sesion || !puedeGestionarPagos()) return;
@@ -107,15 +108,22 @@ async function cargarEstadosPago() {
 }
 function prepararFiltroPagos() {
   const activo = puedeGestionarPagos();
-  if ($('coordFiltroPagos')) $('coordFiltroPagos').hidden = !activo;
   $('pagosPendientesExportar').hidden = !activo;
   $('lotesPago').hidden = !activo;
   const clave = activo ? state.user?.uid + ':' + (state.operador?.expires || '') : '';
-  if (claveSesionPago === clave) return;
-  claveSesionPago = clave;
-  estadosPago = [];
-  if (!activo && $('coordSoloPagos')) $('coordSoloPagos').value = '';
-  if (activo) void cargarEstadosPago();
+  if (claveSesionPago !== clave) {
+    claveSesionPago = clave;
+    estadosPago = [];
+    if (activo) void cargarEstadosPago();
+  }
+  if (!activo) {
+    $('coordSoloPagos').value = '';
+    $('coordPagosEstado').textContent = 'Activa el operador Administración para filtrar por estado de pago.';
+  }
+  for (const opcion of $('coordFiltroPagos').querySelectorAll('[data-pago-filtro]')) {
+    opcion.disabled = !activo && Boolean(opcion.dataset.pagoFiltro);
+    opcion.setAttribute('aria-pressed', String(opcion.dataset.pagoFiltro === filtroPago()));
+  }
 }
 function render(){if(!state.user||!$('cards'))return;prepararFiltroPagos();$('period').textContent=`Período: 01 MARZO ${state.ano} a 01 MARZO ${state.ano+1} (fecha final excluida)`;const filtro=norm($('coordBuscar').value),all=$('showAll').checked;const visibles=filtros.filtrar(state.personas.filter(c=>all||state.travelError||state.loading||operacion.activo(c)||
    (filtroPago()==='pagado'&&pagosDelAno(c).some(x=>x.estado==='pagado'))),$('coordBuscar').value)
@@ -364,6 +372,13 @@ async function publicSign(token){
 }
 function cleanup(){consultaPagos++;estadosPago=[];claveSesionPago='';if($('coordSoloPagos')) $('coordSoloPagos').value='';state.unsub.forEach(fn=>fn());state.unsub=[];state.load++;document.querySelectorAll('dialog').forEach(d=>d.close());state.personas=[];state.entregas=[];state.viajes=[];state.stock=[];state.asignaciones=[];state.perfiles.clear();state.operador=null;filtros.limpiar();}
 function init(){
+ $('coordFiltroPagos').addEventListener('click',event=>{
+   const opcion=event.target.closest('[data-pago-filtro]');
+   if(!opcion||opcion.disabled)return;
+   $('coordSoloPagos').value=opcion.dataset.pagoFiltro;
+   render();
+ });
+
  if(matchMedia('(max-width:690px)').matches)$('ccFilters').open=false;
  const menus='.cc-dropdown,.cc-card-menu';
  document.addEventListener('click',event=>{
