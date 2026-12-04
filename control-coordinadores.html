@@ -4,7 +4,7 @@
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light">
 <title>Control de Coordinadores · RaiTrai</title>
-<link rel="icon" href="IMG/logo-raitrai.png">
+<link rel="icon" href="./Logo%20Raitrai.png">
 <style>
 :root{--bg:#f4f6f9;--card:#fff;--ink:#162033;--muted:#64748b;--line:#dce3ed;--brand:#0d9488;--blue:#245fba;--shadow:0 8px 28px #14223b0b}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px system-ui,-apple-system,Segoe UI,Arial,sans-serif}button,input,select,textarea{font:inherit}button,a,input,select,textarea{outline-offset:3px}a{color:#245fba;text-decoration:none}a:hover{text-decoration:underline}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}
@@ -115,7 +115,7 @@ body:has(#appView:not(.hide)) .wrap{max-width:1540px}
 </style>
 </head>
 <body>
-<header class="topbar"><div class="cc-brand"><img src="IMG/logo-raitrai.png" alt="RaiTrai"><strong>Control de Coordinadores</strong></div><div class="userbox"><span id="userEmail" class="mini">Sin sesión</span><span id="modeLabel" class="pill warn" hidden>Modo sin verificar</span><button id="modeToggle" class="btn" type="button" hidden>Salir del modo prueba</button><span id="operatorLabel" class="pill warn">Operador desactivado</span><button id="operatorToggle" class="btn hide" type="button">Activar</button><button id="logout" class="btn hide" type="button">Salir</button></div></header>
+<header class="topbar"><div class="cc-brand"><img src="./Logo%20Raitrai.png" alt="RaiTrai"><strong>Control de Coordinadores</strong></div><div class="userbox"><span id="userEmail" class="mini">Sin sesión</span><span id="modeLabel" class="pill warn" hidden>Modo sin verificar</span><button id="modeToggle" class="btn" type="button" hidden>Salir del modo prueba</button><span id="operatorLabel" class="pill warn">Operador desactivado</span><button id="operatorToggle" class="btn hide" type="button">Activar</button><button id="logout" class="btn hide" type="button">Salir</button></div></header>
 <main class="wrap">
 <section id="loginView" class="panel login"><h1>Control de Coordinadores</h1><form id="loginForm"><label class="field">Correo<input id="loginEmail" type="email" autocomplete="username" required></label><label class="field">Contraseña<input id="loginPassword" type="password" autocomplete="current-password" required></label><button class="btn primary" type="submit">Ingresar</button><p id="loginStatus" role="status"></p></form></section>
 <section id="appView" class="panel hide">
@@ -163,5 +163,5 @@ body:has(#appView:not(.hide)) .wrap{max-width:1540px}
 </main>
 <div id="toast" class="toast hide" role="status"></div><div id="printArea"></div>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<script type="module" src="./control-coordinadores.js?v=20261204-activar-operador"></script>
+<script type="module" src="./control-coordinadores.js?v=20261204-operador-logo"></script>
 </body></html>
