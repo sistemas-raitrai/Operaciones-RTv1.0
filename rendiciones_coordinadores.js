@@ -1860,7 +1860,6 @@ function wireUI() {
 
         const actaHTML = (contHtml ? contHtml.innerHTML : '<p>Sin datos para imprimir.</p>')
           + renderCierreActa(aprobacion);
-        const actaHTML = (contHtml ? contHtml.innerHTML : '<p>Sin datos para imprimir.</p>') + cierreCLP;
 
         // Abrimos una ventana nueva SOLO para imprimir el acta
         const w = window.open('', '_blank');
