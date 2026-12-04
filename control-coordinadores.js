@@ -54,7 +54,20 @@ const isSystems=()=>String(state.user?.email||'').toLowerCase()===SISTEMAS;
 async function api(action,data={},requestId=uuid(),publica=false){const headers={'Content-Type':'application/json'};if(!publica||['publicGet','publicSign','contractPublicGet','contractPublicSign','manualPublicGet','manualPublicFile','manualPublicSign'].includes(action)||['contractFile','documentDraftPDF'].includes(action)&&data.token){if(!state.user)throw new Error('Inicia sesión.');headers.Authorization='Bearer '+await state.user.getIdToken();}const operadorToken=state.operador?.token||'';let r;try{r=await fetch(API,{method:'POST',headers,body:JSON.stringify({action,data,requestId,operadorToken})});}catch{throw new Error('No se pudo conectar con el backend de Control de Coordinadores. Comprueba la conexión y que publicaste la función incluida.');}const body=await r.json().catch(()=>({error:'La función no está disponible. Publica controlCoordinadoresApi.'}));if(!r.ok||!body.ok){if(r.status===403&&operadorToken&&operadorToken===state.operador?.token&&/^Activa un operador para guardar cambios\.|^Sesión de operador inválida\.|^La sesión del operador (?:venció|fue desactivada)\./i.test(body.error||''))deactivateLocal();throw new Error(body.error||'No se pudo completar la operación.');}if(['savePerson','assetSave','assignmentSave','assignmentArchive','prepare','deliver','attachmentSave','deleteTrial','returnReviewSave','contractCreate','contractReplace','contractDelete','manualCreate','manualAttach','manualDelete','agendaBook','agendaCancel','agendaReschedule','agendaStatus','documentEditSave','honorariosPerfilSet'].includes(action))queueMicrotask(()=>void filtros.cargar());return body;}
 async function postExisting(name,data){if(!state.user)throw new Error('Inicia sesión.');const token=await state.user.getIdToken();const r=await fetch(HOST+name,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(data)});const body=await r.json();if(!r.ok||!body.ok)throw new Error(body.error||'No se pudieron cargar los viajes.');return body;}
 function requireOperator(){if(!state.user)throw new Error('Inicia sesión.');if(!state.operador||(!isSystems()&&state.operador.expires<=Date.now())){deactivateLocal();throw new Error('Pulsa Activar e ingresa tu clave antes de guardar cambios.');}}
-function setOperator(op){state.operador=op;if(state.user&&!isSystems()){if(op)sessionStorage.setItem('rt-control-op-'+state.user.uid,JSON.stringify(op));else sessionStorage.removeItem('rt-control-op-'+state.user.uid);}renderOperator();if(state.user && $('cards'))render();}
+function setOperator(op){
+ state.operador=op;
+ if(state.user&&!isSystems()){
+   const key='rt-control-op-'+state.user.uid;
+   try{
+     if(op)sessionStorage.setItem(key,JSON.stringify(op));
+     else sessionStorage.removeItem(key);
+   }catch(err){console.warn('No se pudo guardar la sesión del operador en esta pestaña.',err);}
+ }
+ renderOperator();
+ if(state.user&&$('cards'))queueMicrotask(()=>{
+   try{render();}catch(err){console.error(err);notice($('status'),'No se pudo actualizar la vista: '+err.message,'error');}
+ });
+}
 function deactivateLocal(){setOperator(null);}
 function renderOperator(){const active=!!state.operador;$('operatorLabel').textContent=active?'Operador activo: '+state.operador.nombre:'Operador desactivado';$('operatorLabel').className='pill '+(active?'ok':'warn');$('operatorToggle').textContent=active?'Desactivar':'Activar';$('operatorToggle').disabled=isSystems();}
 async function toggleOperator(){if(state.operador){await api('deactivate');deactivateLocal();toast('Operador desactivado.');return;}const d=modal('Activar operador',{wide:false}),form=node('form');const pin=field('Clave del operador',{type:'password',required:true,autocomplete:'off',maxLength:30});pin.input.inputMode='numeric';form.append(pin.wrap);const b=node('button',{type:'submit',class:'btn primary',text:'Activar'});form.append(node('div',{class:'modalfoot'},b));form.onsubmit=async e=>{e.preventDefault();b.disabled=true;try{const r=await api('activate',{clave:pin.input.value});setOperator({nombre:r.operador,token:r.token,expires:r.expires});d.close();}catch(err){notice(d._status,err.message,'error');}finally{pin.input.value='';b.disabled=false;}};d._body.append(form);pin.input.focus();}
@@ -90,7 +103,10 @@ function resumenPago(pago){
   return monto+(pago.fecha?' · '+fecha(pago.fecha):'');
 }
 const puedeGestionarPagos = () => isSystems() ||
-  (state.operador?.expires > Date.now() && norm(state.operador?.nombre || '') === 'ADMINISTRACION');
+  (state.operador?.expires > Date.now() &&
+    (norm(state.operador.nombre).trim() === 'ADMINISTRACION' ||
+      (norm(state.operador.nombre).trim() === 'ADMINISTRADOR' &&
+        String(state.user?.email||'').toLowerCase() === 'administracion@raitrai.cl')));
 async function cargarEstadosPago() {
   const consulta = ++consultaPagos;
   if (!puedeGestionarPagos()) return;
@@ -118,7 +134,9 @@ function prepararFiltroPagos() {
   }
   if (!activo) {
     if ($('coordSoloPagos')) $('coordSoloPagos').value = '';
-    if ($('coordPagosEstado')) $('coordPagosEstado').textContent = 'Activa el operador Administración para filtrar por estado de pago.';
+    if ($('coordPagosEstado')) $('coordPagosEstado').textContent = state.operador
+      ? 'Tu operador está activo. Los filtros de pago requieren permisos de Administración.'
+      : 'Activa tu operador. Los filtros de pago requieren permisos de Administración.';
   }
   for (const opcion of ($('coordFiltroPagos')?.querySelectorAll('[data-pago-filtro]') || [])) {
     opcion.disabled = !activo && Boolean(opcion.dataset.pagoFiltro);
