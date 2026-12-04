@@ -1,4 +1,4 @@
-import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=acta-archivo2';
+import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=proyeccion-liquido-1';
 // rendiciones_coordinadores.js
 // Rendición de gastos por grupo/coordinador (basado en Revisión financiera v2)
 
@@ -1828,15 +1828,38 @@ function wireUI() {
 
         const contHtml = document.getElementById('printActa');
         const aprobacion = datosActa?.aprobado;
-        const cierreCLP = aprobacion
-          ? `<section><h2>Resultado del cierre de auditoría</h2>
-              <p>Líquido de boleta: ${moneyCLP(aprobacion.liquido)}</p>
-              <p>Saldo de rendición (positivo a favor de Rai Trai): ${moneyCLP(aprobacion.saldos.CLP)}</p>
-              ${aprobacion.versionPago === 2
-                ? `<p>Saldo USD (positivo a favor de Rai Trai): USD ${Number(aprobacion.saldos.USD).toLocaleString('es-CL')}</p>`
-                : `<p>Cargos de equipamiento: ${moneyCLP(aprobacion.equipo)}</p>`}
-              <p><strong>${aprobacion.pago ? 'Pago registrado' : aprobacion.versionPago === 2 ? 'Proyección CLP antes de revisión de pago' : 'Monto aprobado histórico'}: ${moneyCLP(aprobacion.pago?.monto ?? aprobacion.pagoExportado?.neto ?? (aprobacion.versionPago === 2 ? aprobacion.bruto - aprobacion.saldos.CLP : aprobacion.neto))}</strong></p></section>`
-          : '<p>Rendición pendiente de aprobación.</p>';
+
+        function renderCierreActa(aprobacion) {
+          if (!aprobacion) {
+            return '<p>Rendición pendiente de aprobación.</p>';
+          }
+
+          const { pago, pagoExportado, versionPago, liquido, saldos, equipo, neto } = aprobacion;
+
+          const monto = pago?.monto ?? pagoExportado?.neto ?? (
+            versionPago === 2 ? Math.max(0, liquido - saldos.CLP) : neto
+          );
+
+          const concepto = pago ? 'Pago registrado'
+            : pagoExportado ? 'Monto exportado a lote'
+            : versionPago === 2 ? 'Proyección CLP antes de revisión de pago'
+            : 'Monto aprobado histórico';
+
+          const detalle = versionPago === 2
+            ? `<p>Saldo USD (positivo a favor de Rai Trai): USD ${Number(saldos.USD).toLocaleString('es-CL')}</p>`
+            : `<p>Cargos de equipamiento: ${moneyCLP(equipo)}</p>`;
+
+          return `<section>
+            <h2>Resultado del cierre de auditoría</h2>
+            <p>Líquido de boleta: ${moneyCLP(liquido)}</p>
+            <p>Saldo de rendición (positivo a favor de Rai Trai): ${moneyCLP(saldos.CLP)}</p>
+            ${detalle}
+            <p><strong>${concepto}: ${moneyCLP(monto)}</strong></p>
+          </section>`;
+        }
+
+        const actaHTML = (contHtml ? contHtml.innerHTML : '<p>Sin datos para imprimir.</p>')
+          + renderCierreActa(aprobacion);
         const actaHTML = (contHtml ? contHtml.innerHTML : '<p>Sin datos para imprimir.</p>') + cierreCLP;
 
         // Abrimos una ventana nueva SOLO para imprimir el acta
