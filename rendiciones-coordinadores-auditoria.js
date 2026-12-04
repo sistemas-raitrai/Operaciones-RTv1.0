@@ -498,21 +498,39 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
       if (ficha.contrato.motivo) documentos.append(nodo('p',ficha.contrato.motivo,'ren-alerta'));
 
       const pago = seccion('Cierre de auditoría');
-      const gastosAprobados = ficha.gastos.filter(x=>x.aprobado);
-      const saldo = moneda => {
-        const suma = items => items.reduce((n,x) => n +
-          (moneda === 'USD' ? (x.moneda === 'USD' ? x.monto : 0) :
-            (x.moneda === 'USD' ? 0 : x.equivalenteCLP ?? 0)),0);
-        const devuelto = docs[moneda]?.revisado && !docs[moneda].noAplica ? Number(docs[moneda].monto) : 0;
-        const ajustes = moneda === 'CLP' ? ficha.descuentos.reduce((n,x)=>n+x.monto,0) : 0;
-        return suma(ficha.abonos)-suma(gastosAprobados)-devuelto+ajustes;
-      };
-      const fila = tabla(pago,['Concepto','Monto']);
-      fila('Bruto acordado',clp(bruto || 0));
-      fila('Líquido de boleta',clp(cb.liquido || 0));
-      fila('Saldo CLP (positivo a favor de Rai Trai)',clp(saldo('CLP')));
-      fila('Saldo USD (positivo a favor de Rai Trai)','USD '+numero.format(saldo('USD')));
-      fila('Proyección CLP antes de revisión de pago',clp(Number(bruto || 0)-saldo('CLP')));
+      const gastosAprobados = ficha.gastos.filter(gasto => gasto.aprobado);
+
+      function saldo(moneda) {
+        const suma = items => items.reduce((total, item) => {
+          if (moneda === 'USD') {
+            return total + (item.moneda === 'USD' ? item.monto : 0);
+          }
+          return total + (item.moneda === 'USD' ? 0 : (item.equivalenteCLP ?? 0));
+        }, 0);
+
+        const devolucion = docs[moneda];
+        const devuelto = devolucion?.revisado && !devolucion.noAplica
+          ? Number(devolucion.monto)
+          : 0;
+        const ajustes = moneda === 'CLP'
+          ? ficha.descuentos.reduce((total, ajuste) => total + ajuste.monto, 0)
+          : 0;
+
+        return suma(ficha.abonos) - suma(gastosAprobados) - devuelto + ajustes;
+      }
+
+      const saldoCLP = saldo('CLP');
+      const liquido = Number(cb.liquido || 0);
+      const proyeccionCLP = cb.revisado && liquido > 0
+        ? clp(Math.max(0, liquido - saldoCLP))
+        : 'Pendiente de revisar boleta';
+
+      const fila = tabla(pago, ['Concepto', 'Monto']);
+      fila('Bruto acordado', clp(bruto || 0));
+      fila('Líquido de boleta', clp(liquido));
+      fila('Saldo CLP (positivo a favor de Rai Trai)', clp(saldoCLP));
+      fila('Saldo USD (positivo a favor de Rai Trai)', 'USD ' + numero.format(saldo('USD')));
+      fila('Proyección CLP antes de revisión de pago', proyeccionCLP);
       if (aprobado?.pago) pago.append(nodo('p','Pago registrado · '+clp(aprobado.pago.monto),'ren-total'));
       else if (aprobado?.lotePagoId) pago.append(nodo('p','Incluido en lote bancario','ren-total'));
       else if (aprobacionVigente) pago.append(nodo('p','Rendición finalizada · disponible en Control Coordinadores','ren-total'));
