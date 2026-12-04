@@ -15,8 +15,8 @@ const bancos = new Map(Object.entries({
   '744':'SUMUP','699':'TRICARD','746':'FINTUAL','743':'PREX'
 }));
 
-export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualizar,abrirEquipamiento}) {
-  const dlg = modal('Revisar y ejecutar pago · '+c.nombre);
+export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualizar,abrirEquipamiento,modo='ejecutar'}) {
+  const dlg = modal(({ejecutar:'Revisar y ejecutar pago',consulta:'Pago registrado',confirmar:'Confirmar pago realizado'})[modo]+' · '+c.nombre);
   dlg.classList.add('pago-rendicion');
   const viaje = document.createElement('select');
   viaje.setAttribute('aria-label','Viaje de la rendición');
@@ -155,6 +155,12 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
         void actualizar?.();
         aviso.textContent = filas.length+' transferencias en el Excel.' +
           (pendientesPorRevisar ? ' '+pendientesPorRevisar+' pagos postergados requieren revisión.' : '');
+      }
+      if (modo==='consulta' || (modo==='confirmar'&&!aprobado.lotePagoId) ||
+          (modo==='ejecutar'&&aprobado.lotePagoId)) {
+        linea('El estado del pago cambió. Actualiza la ficha y vuelve a abrirlo.');
+        void actualizar?.();
+        return;
       }
       if (aprobado.lotePagoId) {
         seccion=bloque('Resultado del banco');
