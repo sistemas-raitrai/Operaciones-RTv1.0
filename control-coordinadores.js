@@ -51,7 +51,7 @@ function upperValue(e){return (e.type==='text'||e.tagName==='TEXTAREA')?U(e.valu
 function formSave(d,form,fn,label='Guardar'){const submit=node('button',{type:'submit',class:'btn primary',text:label});form.append(node('div',{class:'modalfoot'},submit));form.onsubmit=async ev=>{ev.preventDefault();if(d._busy)return;try{requireOperator();d._busy=true;submit.disabled=true;notice(d._status,'Guardando…');await fn();if(d.open)d.close();toast('Guardado correctamente.');}catch(e){notice(d._status,e.message,'error');}finally{d._busy=false;submit.disabled=false;}};}
 const state={user:null,ano:anoOperativo(),personas:[],perfiles:new Map(),viajes:[],stock:[],entregas:[],operador:null,load:0,travelError:'',loading:false,unsub:[],history:[],asignaciones:[]};
 const isSystems=()=>String(state.user?.email||'').toLowerCase()===SISTEMAS;
-async function api(action,data={},requestId=uuid(),publica=false){const headers={'Content-Type':'application/json'};if(!publica||['publicGet','publicSign','contractPublicGet','contractPublicSign','manualPublicGet','manualPublicFile','manualPublicSign'].includes(action)||['contractFile','documentDraftPDF'].includes(action)&&data.token){if(!state.user)throw new Error('Inicia sesión.');headers.Authorization='Bearer '+await state.user.getIdToken();}let r;try{r=await fetch(API,{method:'POST',headers,body:JSON.stringify({action,data,requestId,operadorToken:state.operador?.token||''})});}catch{throw new Error('No se pudo conectar con el backend de Control de Coordinadores. Comprueba la conexión y que publicaste la función incluida.');}const body=await r.json().catch(()=>({error:'La función no está disponible. Publica controlCoordinadoresApi.'}));if(!r.ok||!body.ok){if(r.status===403&&/sesión|activa|venció/i.test(body.error||''))deactivateLocal();throw new Error(body.error||'No se pudo completar la operación.');}if(['savePerson','assetSave','assignmentSave','assignmentArchive','prepare','deliver','attachmentSave','deleteTrial','returnReviewSave','contractCreate','contractReplace','contractDelete','manualCreate','manualAttach','manualDelete','agendaBook','agendaCancel','agendaReschedule','agendaStatus','documentEditSave','honorariosPerfilSet'].includes(action))queueMicrotask(()=>void filtros.cargar());return body;}
+async function api(action,data={},requestId=uuid(),publica=false){const headers={'Content-Type':'application/json'};if(!publica||['publicGet','publicSign','contractPublicGet','contractPublicSign','manualPublicGet','manualPublicFile','manualPublicSign'].includes(action)||['contractFile','documentDraftPDF'].includes(action)&&data.token){if(!state.user)throw new Error('Inicia sesión.');headers.Authorization='Bearer '+await state.user.getIdToken();}const operadorToken=state.operador?.token||'';let r;try{r=await fetch(API,{method:'POST',headers,body:JSON.stringify({action,data,requestId,operadorToken})});}catch{throw new Error('No se pudo conectar con el backend de Control de Coordinadores. Comprueba la conexión y que publicaste la función incluida.');}const body=await r.json().catch(()=>({error:'La función no está disponible. Publica controlCoordinadoresApi.'}));if(!r.ok||!body.ok){if(r.status===403&&operadorToken&&operadorToken===state.operador?.token&&/^Activa un operador para guardar cambios\.|^Sesión de operador inválida\.|^La sesión del operador (?:venció|fue desactivada)\./i.test(body.error||''))deactivateLocal();throw new Error(body.error||'No se pudo completar la operación.');}if(['savePerson','assetSave','assignmentSave','assignmentArchive','prepare','deliver','attachmentSave','deleteTrial','returnReviewSave','contractCreate','contractReplace','contractDelete','manualCreate','manualAttach','manualDelete','agendaBook','agendaCancel','agendaReschedule','agendaStatus','documentEditSave','honorariosPerfilSet'].includes(action))queueMicrotask(()=>void filtros.cargar());return body;}
 async function postExisting(name,data){if(!state.user)throw new Error('Inicia sesión.');const token=await state.user.getIdToken();const r=await fetch(HOST+name,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(data)});const body=await r.json();if(!r.ok||!body.ok)throw new Error(body.error||'No se pudieron cargar los viajes.');return body;}
 function requireOperator(){if(!state.user)throw new Error('Inicia sesión.');if(!state.operador||(!isSystems()&&state.operador.expires<=Date.now())){deactivateLocal();throw new Error('Pulsa Activar e ingresa tu clave antes de guardar cambios.');}}
 function setOperator(op){state.operador=op;if(state.user&&!isSystems()){if(op)sessionStorage.setItem('rt-control-op-'+state.user.uid,JSON.stringify(op));else sessionStorage.removeItem('rt-control-op-'+state.user.uid);}renderOperator();if(state.user && $('cards'))render();}
@@ -64,7 +64,7 @@ function tripNode(g,assignment){const n=node('div',{class:'trip'},text('strong',
 async function loadYear(){const gen=++state.load,ano=state.ano;state.loading=true;state.travelError='';state.viajes=[];render();notice($('status'),'Cargando viajes del año '+ano+'…');try{const [grupos,planes,perfiles,operativasAnuales]=await Promise.all([getDocs(query(collection(db,'coordinacion_grupos_resumen'),where('anoViaje','in',[ano,String(ano)]))),postExisting('cargarConjuntosCoordinadores',{anoViaje:ano}),getDocs(query(collection(db,'coordinacion_perfiles_anuales'),where('anoViaje','in',[ano,String(ano)]))),api('assignmentList',{anoViaje:ano})]);if(gen!==state.load||!state.user)return;const porGrupo=new Map();for(const s of A(planes.conjuntos)){const cid=s.owner==='_borradores'?s.coordinadorId:s.owner;if(!cid||cid==='_borradores')continue;for(const gid of A(s.viajes)){if(!porGrupo.has(String(gid)))porGrupo.set(String(gid),new Map());porGrupo.get(String(gid)).set(cid,s);}}state.asignaciones=operativasAnuales.asignaciones;state.perfiles=new Map(perfiles.docs.map(d=>[d.data().coordinadorId,d.data()]));state.viajes=grupos.docs.map(d=>({id:d.id,...d.data(),asignaciones:porGrupo.get(d.id)||new Map()})).sort((a,b)=>iso(a.fechaInicio).localeCompare(iso(b.fechaInicio)));state.loading=false;notice($('status'),'');render();void filtros.cargar();}catch(e){if(gen!==state.load)return;state.loading=false;state.travelError=e.message;state.perfiles=new Map();notice($('status'),'No se pudieron verificar los viajes: '+e.message+'. Pulsa Actualizar para reintentar.','error');render();}}
 function vigente(meta){if(!meta?.ruta)return {label:'Faltante',cls:'bad'};if(!meta.vence)return {label:'Sin vigencia informada',cls:'warn'};if(meta.emision&&meta.emision>today())return {label:'Emisión futura',cls:'warn'};if(meta.vence<today())return {label:'Vencido',cls:'bad'};const dias=Math.round((Date.parse(meta.vence+'T12:00:00Z')-Date.parse(today()+'T12:00:00Z'))/86400000);return dias<=30?{label:'Por vencer',cls:'warn'}:{label:'Vigente',cls:'ok'};}
 let estadosPago = [], claveSesionPago = '', consultaPagos = 0;
-const filtroPago = () => $('coordSoloPagos').value;
+const filtroPago = () => $('coordSoloPagos')?.value || '';
 const pendientePago = x => ['por_revisar','postergado'].includes(x?.estado);
 function estadoPago(c,id,tipo){
   return estadosPago.find(x=>x.coordinadorId===c.id &&
@@ -95,7 +95,7 @@ async function cargarEstadosPago() {
   const consulta = ++consultaPagos;
   if (!puedeGestionarPagos()) return;
   const sesion = state.user?.uid;
-  $('coordPagosEstado').textContent = 'Consultando estados de pago…';
+  if ($('coordPagosEstado')) $('coordPagosEstado').textContent = 'Consultando estados de pago…';
   try {
     const {estados} = await api('rendicionPagoEstados');
     if (consulta !== consultaPagos || state.user?.uid !== sesion || !puedeGestionarPagos()) return;
@@ -117,10 +117,10 @@ function prepararFiltroPagos() {
     if (activo) void cargarEstadosPago();
   }
   if (!activo) {
-    $('coordSoloPagos').value = '';
-    $('coordPagosEstado').textContent = 'Activa el operador Administración para filtrar por estado de pago.';
+    if ($('coordSoloPagos')) $('coordSoloPagos').value = '';
+    if ($('coordPagosEstado')) $('coordPagosEstado').textContent = 'Activa el operador Administración para filtrar por estado de pago.';
   }
-  for (const opcion of $('coordFiltroPagos').querySelectorAll('[data-pago-filtro]')) {
+  for (const opcion of ($('coordFiltroPagos')?.querySelectorAll('[data-pago-filtro]') || [])) {
     opcion.disabled = !activo && Boolean(opcion.dataset.pagoFiltro);
     opcion.setAttribute('aria-pressed', String(opcion.dataset.pagoFiltro === filtroPago()));
   }
@@ -372,19 +372,19 @@ async function publicSign(token){
 }
 function cleanup(){consultaPagos++;estadosPago=[];claveSesionPago='';if($('coordSoloPagos')) $('coordSoloPagos').value='';state.unsub.forEach(fn=>fn());state.unsub=[];state.load++;document.querySelectorAll('dialog').forEach(d=>d.close());state.personas=[];state.entregas=[];state.viajes=[];state.stock=[];state.asignaciones=[];state.perfiles.clear();state.operador=null;filtros.limpiar();}
 function init(){
- $('coordFiltroPagos').addEventListener('click',event=>{
+ $('coordFiltroPagos')?.addEventListener('click',event=>{
    const opcion=event.target.closest('[data-pago-filtro]');
    if(!opcion||opcion.disabled)return;
    $('coordSoloPagos').value=opcion.dataset.pagoFiltro;
    render();
  });
 
- if(matchMedia('(max-width:690px)').matches)$('ccFilters').open=false;
+ if(matchMedia('(max-width:690px)').matches&&$('ccFilters'))$('ccFilters').open=false;
  const menus='.cc-dropdown,.cc-card-menu';
  document.addEventListener('click',event=>{
    for(const menu of document.querySelectorAll(menus))if(menu.open&&!menu.contains(event.target))menu.open=false;
    const accion=event.target.closest('.cc-menu button,.cc-menu a');
-   if(accion)accion.closest(menus).open=false;
+   if(accion){const menu=accion.closest(menus);if(menu)menu.open=false;}
  });
  document.addEventListener('keydown',event=>{
    const menu=event.target.closest?.(menus);
