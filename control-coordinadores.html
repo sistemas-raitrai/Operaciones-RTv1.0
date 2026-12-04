@@ -66,16 +66,91 @@ dialog.pago-rendicion {
 .trip.trip-pago-listo{background:#edf9f0;border:1px solid #4c9b64;border-left:5px solid #33835b}
 .trip.trip-pago-exportado{background:#fff7db;border:1px solid #d6aa40;border-left:5px solid #be8d18}
 .trip-pago-pagado{background:#edf3ff;border:1px solid #8fa8d6;border-left:5px solid #4b6fa8}
+
+:root{--rt-navy:#23264d;--rt-blue:#506397;--rt-gold:#ecb900}
+.topbar{background:var(--rt-navy);color:white}.topbar #userEmail{color:white}
+.cc-brand{display:flex;align-items:center;gap:12px}.cc-brand img{width:48px;height:34px;object-fit:contain;background:#fff;border-radius:5px;padding:3px}
+#appView{background:transparent;border:0;box-shadow:none;padding:0}
+body:has(#appView:not(.hide)) .wrap{max-width:1540px}
+.cc-toolbar{display:grid;grid-template-columns:130px minmax(180px,1fr) auto auto;align-items:end;gap:12px;background:white;border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px}
+.cc-toolbar .field,.cc-sidebar .field{margin:0}.cc-toolbar .field input,.cc-toolbar .field select{width:100%}
+.cc-dropdown,.cc-card-menu{position:relative}.cc-dropdown summary,.cc-card-menu summary{display:flex;align-items:center;justify-content:space-between;gap:10px;list-style:none;white-space:nowrap}
+.cc-dropdown summary::-webkit-details-marker,.cc-card-menu summary::-webkit-details-marker{display:none}
+.cc-dropdown summary::after,.cc-card-menu summary::after{content:"▾";color:var(--rt-blue)}
+.cc-toolbar .cc-dropdown>summary{min-height:38px}
+.cc-popover{position:absolute;right:0;top:calc(100% + 6px);z-index:12;min-width:220px;width:max-content;max-width:min(340px,86vw);max-height:55vh;overflow:auto;background:white;border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 28px #23264d25;padding:8px}
+.cc-menu{display:grid;gap:4px}.cc-menu .btn{text-align:left;width:100%;justify-content:flex-start}
+#coordTurnos{display:grid;grid-template-columns:1fr;gap:6px;margin:0}
+.cc-workspace{display:grid;grid-template-columns:minmax(205px,245px) minmax(0,1fr);align-items:start;gap:16px}
+.cc-sidebar{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}
+#ccFilters>summary{font-size:16px;font-weight:750;cursor:pointer;margin-bottom:10px;color:var(--rt-navy)}
+#ccFilters:not([open])>summary{margin-bottom:0}
+.cc-check{display:flex;align-items:center;gap:6px;margin-top:12px}.cc-check input{width:auto}
+#coordFiltros{border:0;margin:10px 0 0;padding:0}.cc-sidebar .formgrid{grid-template-columns:1fr;gap:10px}
+.cc-filter-tools{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:9px}.cc-filter-tools .btn{padding:5px 7px}
+#coordFiltros details{border-top:1px solid var(--line);margin-top:4px}#coordFiltros .kpi-grid .btn{text-align:left;white-space:normal}
+.cc-results-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap;margin-bottom:12px}
+.cc-results-head h1{font-size:24px;color:var(--rt-navy);margin:0}.cc-results-head p{margin:4px 0 0}
+.cc-pay-links .btn{color:var(--rt-blue);background:#fff}#cards.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#cards .person{overflow:visible;min-width:0}#cards .person-top{gap:12px;align-items:center}
+#cards .thumb{width:54px;height:59px;flex:0 0 54px}#cards .person-info{flex:1;min-width:0}
+#cards .person-info strong{color:var(--rt-navy);overflow-wrap:anywhere}
+#cards .agenda h3{color:var(--rt-navy);margin:10px 0}#cards .trip{padding:8px 9px;margin:7px 0;border-radius:5px}
+.cc-trip-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:5px}
+.cc-trip-actions .cc-pay-primary{background:var(--rt-gold);color:#202345;border-color:var(--rt-gold);font-weight:700}
+#cards .actions{border-radius:0 0 12px 12px}.cc-card-menu .cc-popover{z-index:8}
+#status:empty,#coordPagosEstado:empty{display:none}
+@media(max-width:1050px){#cards.grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:690px){
+ .cc-workspace{grid-template-columns:minmax(0,1fr);gap:12px}.cc-toolbar{grid-template-columns:1fr 1fr;gap:8px}
+ .cc-search{grid-column:1/-1;grid-row:1}.cc-year{grid-column:1/-1}.cc-toolbar .cc-dropdown>summary{white-space:normal}
+ .cc-toolbar .cc-dropdown:nth-of-type(1) .cc-popover{left:0;right:auto}.cc-brand strong{font-size:14px}
+ #cards .person-top{padding:12px}.cc-results-head h1{font-size:21px}
+}
 </style>
 </head>
 <body>
-<header class="topbar"><strong>RAITRAI · CONTROL DE COORDINADORES</strong><div class="userbox"><span id="userEmail" class="mini">Sin sesión</span><span id="modeLabel" class="pill warn" hidden>Modo sin verificar</span><button id="modeToggle" class="btn" type="button" hidden>Salir del modo prueba</button><span id="operatorLabel" class="pill warn">Operador desactivado</span><button id="operatorToggle" class="btn hide" type="button">Activar</button><button id="logout" class="btn hide" type="button">Salir</button></div></header>
+<header class="topbar"><div class="cc-brand"><img src="IMG/logo-raitrai.png" alt="RaiTrai"><strong>Control de Coordinadores</strong></div><div class="userbox"><span id="userEmail" class="mini">Sin sesión</span><span id="modeLabel" class="pill warn" hidden>Modo sin verificar</span><button id="modeToggle" class="btn" type="button" hidden>Salir del modo prueba</button><span id="operatorLabel" class="pill warn">Operador desactivado</span><button id="operatorToggle" class="btn hide" type="button">Activar</button><button id="logout" class="btn hide" type="button">Salir</button></div></header>
 <main class="wrap">
 <section id="loginView" class="panel login"><h1>Control de Coordinadores</h1><form id="loginForm"><label class="field">Correo<input id="loginEmail" type="email" autocomplete="username" required></label><label class="field">Contraseña<input id="loginPassword" type="password" autocomplete="current-password" required></label><button class="btn primary" type="submit">Ingresar</button><p id="loginStatus" role="status"></p></form></section>
-<section id="appView" class="panel hide"><div class="row spread"><div><h1>Control de Coordinadores</h1><p class="muted mini">Datos personales, viajes, documentos y equipamiento.</p></div><div class="row"><a class="btn" href="./control-stock.html">Ir a Bodega</a><button id="refresh" class="btn" type="button">Actualizar</button><button class="btn" type="button" id="pagosPendientesExportar">Pendientes de exportar</button><button class="btn" type="button" id="lotesPago">Lotes de pago</button><button id="exportActive" class="btn" type="button">Exportar activos a Excel</button><button id="emailActive" class="btn" type="button">Enviar correo</button><button id="manageAssignments" class="btn" type="button">Asignaciones operativas</button><button id="manageAgenda" class="btn" type="button">Agenda de atención</button><button id="history" class="btn" type="button">Ver historial</button></div></div>
-<div class="row toolbar"><label class="field" style="max-width:180px">Año operativo<select id="coordAno"></select></label><label class="field">Buscar coordinador<input id="coordBuscar" type="search" placeholder="Nombre, colegio, grupo, negocio, ID, destino o fecha · coma = O · punto = Y"></label><button id="inventory" class="btn" type="button">Ver equipamiento entregado</button></div><label class="mini"><input id="showAll" type="checkbox"> Mostrar todo el catálogo de coordinadores</label><span id="coordFiltroPagos" hidden><label class="mini">Estado de pago <select id="coordSoloPagos"><option value="">Todos</option><option value="pendiente">Pendientes de pago</option><option value="pagado">Ya pagados</option></select></label><span id="coordPagosEstado" role="status"></span></span><p id="period" class="mini"></p><p id="status" class="notice" role="status" aria-live="polite">Cargando…</p><p id="modeNotice" class="notice" hidden></p><div id="coordTurnos" class="turnos-resumen"></div><div id="coordFiltros" class="coord-filtros"></div><p id="count" class="mini"></p><div id="cards" class="grid"></div><p class="mini muted">Control de Coordinadores · 17 NOVIEMBRE 2026 · v17</p></section>
+<section id="appView" class="panel hide">
+  <div class="cc-toolbar">
+    <label class="field cc-year">Año operativo<select id="coordAno"></select></label>
+    <label class="field cc-search">Buscar coordinador<input id="coordBuscar" type="search" placeholder="Nombre, colegio, grupo, negocio, ID, destino o fecha · coma = O · punto = Y"></label>
+    <details class="cc-dropdown"><summary class="btn" id="ccVisitsLabel">Próximas visitas</summary><div id="coordTurnos" class="turnos-resumen cc-popover"></div></details>
+    <details class="cc-dropdown"><summary class="btn">Acciones</summary><div class="cc-popover cc-menu">
+      <button id="refresh" class="btn" type="button">Actualizar</button>
+      <a class="btn" href="./control-stock.html">Ir a Bodega</a>
+      <button id="inventory" class="btn" type="button">Ver equipamiento entregado</button>
+      <button id="exportActive" class="btn" type="button">Exportar activos a Excel</button>
+      <button id="emailActive" class="btn" type="button">Enviar correo</button>
+      <button id="manageAssignments" class="btn" type="button">Asignaciones operativas</button>
+      <button id="manageAgenda" class="btn" type="button">Agenda de atención</button>
+      <button id="history" class="btn" type="button">Ver historial</button>
+    </div></details>
+  </div>
+  <p id="status" class="notice" role="status" aria-live="polite">Cargando…</p>
+  <p id="modeNotice" class="notice" hidden></p>
+  <div class="cc-workspace">
+    <aside class="cc-sidebar" aria-label="Filtros de coordinadores">
+      <details id="ccFilters" open><summary>Filtros</summary>
+        <div id="coordFiltroPagos" hidden><label class="field">Estado de pago
+          <select id="coordSoloPagos"><option value="">Todos</option><option value="pendiente">Pendientes de pago</option><option value="pagado">Ya pagados</option></select>
+        </label><span id="coordPagosEstado" role="status"></span></div>
+        <div id="coordFiltros" class="coord-filtros"></div>
+        <label class="cc-check mini"><input id="showAll" type="checkbox"> Mostrar todo el catálogo</label>
+      </details>
+    </aside>
+    <section class="cc-results" aria-labelledby="ccResultsTitle">
+      <div class="cc-results-head"><div><h1 id="ccResultsTitle">Coordinadores</h1><p id="count" class="mini"></p><p id="period" class="mini muted"></p></div>
+        <div class="row cc-pay-links"><button class="btn" type="button" id="pagosPendientesExportar">Pendientes de exportar</button><button class="btn" type="button" id="lotesPago">Lotes de pago</button></div>
+      </div>
+      <div id="cards" class="grid"></div>
+    </section>
+  </div>
+</section>
 </main>
 <div id="toast" class="toast hide" role="status"></div><div id="printArea"></div>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<script type="module" src="./control-coordinadores.js?v=20261204-estados-pago"></script>
+<script type="module" src="./control-coordinadores.js?v=20261204-diseno-raitrai"></script>
 </body></html>
