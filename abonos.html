@@ -2085,13 +2085,14 @@
     }
     
     /* Mantiene visibles las columnas de identificación al desplazar los abonos. */
-    #abonosRoot #tblAbonos.abonos-columnas-fijas tr > :nth-child(-n+5):not([colspan]) {
+    #abonosRoot #tblAbonos.abonos-columnas-fijas tbody tr > td:nth-child(-n+5):not([colspan]) {
       position: sticky;
       left: var(--abonos-columna-izquierda);
       z-index: 1;
     }
 
-    #abonosRoot #tblAbonos.abonos-columnas-fijas thead tr > :nth-child(-n+5) {
+    #abonosRoot #tblAbonos.abonos-columnas-fijas thead tr > th:nth-child(-n+5) {
+      left: var(--abonos-columna-izquierda);
       z-index: 3;
     }
 
