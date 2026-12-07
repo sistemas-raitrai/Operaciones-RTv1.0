@@ -2070,19 +2070,51 @@
       }
     }
 
-    .abonos-tabla-scroll {
-      max-height: min(65vh, 640px);
+    #abonosRoot .abonos-tabla-scroll {
+      max-height: var(--abonos-altura-tabla, min(65vh, 640px));
       overflow: auto;
       scrollbar-gutter: stable;
     }
     
-    #tblAbonos thead th {
+    #abonosRoot #tblAbonos thead th {
       position: sticky;
       top: 0;
       z-index: 2;
       background: #e2e8f0;
+      box-shadow: 0 1px 0 #cbd5e1;
     }
     
+    /* Mantiene visibles las columnas de identificación al desplazar los abonos. */
+    #abonosRoot #tblAbonos.abonos-columnas-fijas tr > :nth-child(-n+5):not([colspan]) {
+      position: sticky;
+      left: var(--abonos-columna-izquierda);
+      z-index: 1;
+    }
+
+    #abonosRoot #tblAbonos.abonos-columnas-fijas thead tr > :nth-child(-n+5) {
+      z-index: 3;
+    }
+
+    #tblAbonos tr > :nth-child(1) {
+      --abonos-columna-izquierda: var(--abonos-izquierda-1);
+    }
+
+    #tblAbonos tr > :nth-child(2) {
+      --abonos-columna-izquierda: var(--abonos-izquierda-2);
+    }
+
+    #tblAbonos tr > :nth-child(3) {
+      --abonos-columna-izquierda: var(--abonos-izquierda-3);
+    }
+
+    #tblAbonos tr > :nth-child(4) {
+      --abonos-columna-izquierda: var(--abonos-izquierda-4);
+    }
+
+    #tblAbonos tr > :nth-child(5) {
+      --abonos-columna-izquierda: var(--abonos-izquierda-5);
+    }
+
     #tblAbonos th[data-abono-orden] {
       padding: 0;
     }
@@ -4180,6 +4212,47 @@
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   
   <script type="module">
+    const tablaAbonos = document.getElementById('tblAbonos');
+    const contenedorAbonos = tablaAbonos.closest('.abonos-tabla-scroll');
+    const encabezadosFijos = Array.from(tablaAbonos.tHead.rows[0].cells).slice(0, 5);
+
+    function actualizarColumnasFijas() {
+      const anchos = encabezadosFijos.map(celda => celda.getBoundingClientRect().width);
+      let izquierda = 0;
+      anchos.forEach((ancho, indice) => {
+        tablaAbonos.style.setProperty('--abonos-izquierda-' + (indice + 1), izquierda + 'px');
+        izquierda += ancho;
+      });
+
+      // Reserva espacio para consultar las demás columnas en pantallas estrechas.
+      tablaAbonos.classList.toggle(
+        'abonos-columnas-fijas',
+        contenedorAbonos.clientWidth >= izquierda + 120
+      );
+    }
+
+    function ajustarAlturaTablaAbonos() {
+      const inicioTabla = contenedorAbonos.getBoundingClientRect().top + window.scrollY;
+      const espacioDisponible = document.documentElement.clientHeight - inicioTabla - 32;
+      const altura = Math.max(160, Math.floor(espacioDisponible));
+      const valorAltura = altura + 'px';
+
+      if (contenedorAbonos.style.getPropertyValue('--abonos-altura-tabla') !== valorAltura) {
+        contenedorAbonos.style.setProperty('--abonos-altura-tabla', valorAltura);
+      }
+    }
+
+    const observadorAltura = new ResizeObserver(ajustarAlturaTablaAbonos);
+    observadorAltura.observe(document.getElementById('abonosRoot'));
+    observadorAltura.observe(document.getElementById('encabezado'));
+    window.addEventListener('resize', ajustarAlturaTablaAbonos);
+    ajustarAlturaTablaAbonos();
+
+    const observadorColumnas = new ResizeObserver(actualizarColumnasFijas);
+    observadorColumnas.observe(contenedorAbonos);
+    encabezadosFijos.forEach(celda => observadorColumnas.observe(celda));
+    actualizarColumnasFijas();
+
     (async () => {
       try {
         const html = await (
