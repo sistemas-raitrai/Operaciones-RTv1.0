@@ -6,7 +6,7 @@ import {instalarAgenda} from './control-coordinadores-agenda-ui.js?v=20261118-v1
 import {instalarDocumentos} from './control-coordinadores-documentos-ui.js?v=20261203-integral';
 import {exportarExcelActivos} from './control-coordinadores-excel.js?v=20261118-v18';
 // Control de Coordinadores · v11 · Modo prueba · Requiere controlCoordinadoresApi (backend incluido).
-import {instalarContratos} from './control-coordinadores-contratos-ui.js?v=20261118-v18';
+import {instalarContratos} from './control-coordinadores-contratos-ui.js?v=20261209-dias-operacion';
 import {instalarOperacion} from './control-coordinadores-operacion-ui.js?v=20261202-anexo4';
 import {app,db} from './firebase-init.js?v=20261118-v18';
 import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,signOut} from 'https://www.gstatic.com/firebasejs/11.7.3/firebase-auth.js';
