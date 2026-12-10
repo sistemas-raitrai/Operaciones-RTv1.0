@@ -6204,10 +6204,9 @@ function renderAbonos() {
     const archivosAgrupados =
       archivos.reduce(
         (acumulador, archivo) => {
-          const tipo =
-            normalizarTipoDocumento(
-              archivo.tipoDocumento
-            );
+          const tipo = archivo.claseCaja === 'proveedor' ? 'Comprobante del proveedor'
+            : archivo.claseCaja === 'bancario' ? 'Comprobante bancario'
+            : normalizarTipoDocumento(archivo.tipoDocumento);
     
           if (!acumulador[tipo]) {
             acumulador[tipo] = [];
@@ -6252,7 +6251,7 @@ function renderAbonos() {
                       ${escapeHTML(tipo)}
                       
                       ${
-                        lista[0]?.numeroDocumento
+                        lista[0]?.claseCaja ? '' : lista[0]?.numeroDocumento
                           ? ` N.º ${escapeHTML(
                               lista[0].numeroDocumento
                             )}`
