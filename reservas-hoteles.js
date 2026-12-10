@@ -288,7 +288,18 @@ const norm = s => stripAccents(String(s||'').toLowerCase().trim());
 function populateFiltroAno(){
   const sel = document.getElementById('filtroAno');
   if (!sel) return;
-  const years = new Set();
+  const currentYear = new Intl.DateTimeFormat('es-CL', {
+    year: 'numeric',
+    timeZone: 'America/Santiago'
+  }).format(new Date());
+  
+  const years = new Set([currentYear]);
+  
+  for (const byDate of INDEX_OCUP.values()) {
+    for (const iso of byDate.keys()) {
+      years.add(iso.slice(0, 4));
+    }
+  }
 
   for (const [, rec] of AGG.entries()){
     const porDia = rec.porDia || new Map();
@@ -304,7 +315,8 @@ function populateFiltroAno(){
     }
   }
 
-  const current = sel.value;
+  const current = sel.dataset.inicializado ? sel.value : currentYear;
+  sel.dataset.inicializado = 'true';
   sel.innerHTML = `<option value="">TODOS</option>` +
     Array.from(years).sort().map(y => `<option value="${y}">${y}</option>`).join('');
 
@@ -338,42 +350,52 @@ function totalesDeGrupo(g){
 
 
 // Filtra un 'rec' (entrada de AGG por hotel) solo al año indicado
-function recForYear(rec, year){
+function recForYear(rec, year) {
   if (!year) return rec;
 
-  const porDia = rec.porDia || new Map();
-
-  const byDay = (porDia instanceof Map)
-    ? [...porDia.entries()].filter(([iso]) => String(iso).startsWith(year + '-'))
-    : Object.entries(porDia || {}).filter(([iso]) => String(iso).startsWith(year + '-'));
-
+  const prefix = `${year}-`;
+  const hotelId = rec.hotel.id;
   const grupos = new Map();
-  let totAlm = 0, totCen = 0;
+  const porDia = new Map();
+  let totAlm = 0;
+  let totCen = 0;
 
-  for (const [, list] of byDay){
-    (list || []).forEach(it => {
-      const gid = it.grupoId || it.gid || it.grupo || '';
-      const g = grupos.get(gid) || {
-        grupoId: gid,
-        numeroNegocio: it.numeroNegocio || '',
-        nombreGrupo: it.nombreGrupo || it.name || '',
-        identificador: it.identificador || '',
-        totAlm: 0,
-        totCen: 0
-      };
-      g.totAlm += Number(it.alm || 0);
-      g.totCen += Number(it.cen || 0);
-      grupos.set(gid, g);
+  for (const [grupoId, grupo] of rec.grupos) {
+    let noches = 0;
 
-      totAlm += Number(it.alm || 0);
-      totCen += Number(it.cen || 0);
+    for (const [fecha, ocupacion] of INDEX_OCUP.get(grupoId) || []) {
+      if (ocupacion.hotelId === hotelId && fecha.startsWith(prefix)) {
+        noches++;
+      }
+    }
+
+    const dias = new Map(
+      [...grupo.dias].filter(([fecha]) => fecha.startsWith(prefix))
+    );
+
+    // Conserva también una comida de check-out si la última noche
+    // fue el 31 de diciembre y el servicio corresponde al 1 de enero.
+    if (!noches && !dias.size) continue;
+
+    const { alm, cen } = sumGrupoDesdeDias({ dias });
+    grupos.set(grupoId, {
+      ...grupo,
+      dias,
+      noches,
+      almDias: alm,
+      cenDias: cen
     });
+
+    totAlm += alm;
+    totCen += cen;
   }
 
-  const filteredPorDia = new Map(byDay.map(([iso, list]) => [iso, list]));
-  return { hotel: rec.hotel, grupos, totAlm, totCen, porDia: filteredPorDia };
-}
+  for (const [fecha, filas] of rec.porDia) {
+    if (fecha.startsWith(prefix)) porDia.set(fecha, filas);
+  }
 
+  return { hotel: rec.hotel, grupos, porDia, totAlm, totCen };
+}
 
 // regex robustas (ajustadas)
 const NEG = /(no incluye|por cuenta|libre|sin\s+(almuerzo|cena))/i;
@@ -852,7 +874,7 @@ function renderTable(){
 
 
     // si por año no hay datos, escondemos el hotel
-    if (filAno && (rec.totAlm + rec.totCen === 0)) continue;
+    if (filAno && rec.grupos.size === 0) continue;
 
     list.push({
       hotelId,
