@@ -928,17 +928,12 @@ function renderTable(){
     `);
    }
   
-  // (Re)inicializar DataTable
+  // Desactivar DataTables antes de reemplazar las filas.
   if (DT && $.fn.DataTable.isDataTable('#tablaHoteles')) {
     DT.destroy();
   }
-  DT = $('#tablaHoteles').DataTable({
-    paging:false, searching:false, info:false,
-    fixedHeader:{ header:true, headerOffset:90 },
-    order:[] // dejamos el orden por DOM (ya agrupado y ordenado)
-  });
 
-  // Pintar tbody
+  // Pintar las filas con los filtros actuales.
   const tbody = document.querySelector('#tablaHoteles tbody');
   tbody.innerHTML = rows.join('') || `
     <tr class="tr-empty">
@@ -946,7 +941,15 @@ function renderTable(){
       <td></td><td></td><td></td><td></td><td></td><td></td>
     </tr>`;
 
-
+  // Inicializar DataTables con las filas recién pintadas.
+  DT = $('#tablaHoteles').DataTable({
+    paging: false,
+    searching: false,
+    info: false,
+    fixedHeader: { header: true, headerOffset: 90 },
+    order: []
+  });
+  
   // Delegación de eventos sobre el tbody (sin cambios)
   const $tbody = $('#tablaHoteles tbody');
   $tbody.off('click', 'button[data-act="ver"]');
