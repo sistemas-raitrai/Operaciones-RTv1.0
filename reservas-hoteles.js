@@ -116,7 +116,7 @@ function matchesHotelRec({rec, nombre, destino, ciudad}, clauses, year){
 
     // estado del hotel (filtrado por año)
     if (term === 'pendiente' || term === 'enviada'){
-      return estHotel === term.toUpperCase();
+      return estHotel === term;
     }
 
     // número simple: lo interpreto como noches exactas de algún grupo
@@ -150,8 +150,8 @@ function estadoHotelParaAnio(hotelDoc, year){
 
 // sumar días a un ISO (YYYY-MM-DD)
 function addDaysISO(iso, add){
-  const d = new Date(iso + 'T00:00:00');
-  d.setDate(d.getDate() + (add||0));
+  const d = new Date(iso + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + (add||0));
   return d.toISOString().slice(0,10);
 }
 
@@ -192,9 +192,9 @@ function buildBloqueDia(rec){
 }
 
 function* eachDateISO(startISO, endISOExcl){
-  let d = new Date(startISO + 'T00:00:00');
-  const end = new Date(endISOExcl + 'T00:00:00');
-  for (; d < end; d.setDate(d.getDate()+1)) {
+  let d = new Date(startISO + 'T00:00:00Z');
+  const end = new Date(endISOExcl + 'T00:00:00Z');
+  for (; d < end; d.setUTCDate(d.getUTCDate()+1)) {
     yield d.toISOString().slice(0,10);
   }
 }
@@ -202,8 +202,8 @@ function* eachDateISO(startISO, endISOExcl){
 // Devuelve la fecha anterior en ISO (YYYY-MM-DD)
 function prevDateISO(iso){
   if (!iso) return '';
-  const d = new Date(iso + 'T00:00:00');
-  d.setDate(d.getDate() - 1);
+  const d = new Date(iso + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() - 1);
   return d.toISOString().slice(0,10);
 }
 
@@ -350,10 +350,13 @@ function totalesDeGrupo(g){
 
 
 // Filtra un 'rec' (entrada de AGG por hotel) solo al año indicado
-function recForYear(rec, year) {
-  if (!year) return rec;
+function recForYear(rec, year, desde = '', hasta = '') {
+  if (!year && !desde && !hasta) return rec;
 
-  const prefix = `${year}-`;
+  const enPeriodo = fecha =>
+    (!year || fecha.startsWith(year + '-')) &&
+    (!desde || fecha >= desde) &&
+    (!hasta || fecha <= hasta);
   const hotelId = rec.hotel.id;
   const grupos = new Map();
   const porDia = new Map();
@@ -364,13 +367,13 @@ function recForYear(rec, year) {
     let noches = 0;
 
     for (const [fecha, ocupacion] of INDEX_OCUP.get(grupoId) || []) {
-      if (ocupacion.hotelId === hotelId && fecha.startsWith(prefix)) {
+      if (ocupacion.hotelId === hotelId && enPeriodo(fecha)) {
         noches++;
       }
     }
 
     const dias = new Map(
-      [...grupo.dias].filter(([fecha]) => fecha.startsWith(prefix))
+      [...grupo.dias].filter(([fecha]) => enPeriodo(fecha))
     );
 
     // Conserva también una comida de check-out si la última noche
@@ -391,7 +394,7 @@ function recForYear(rec, year) {
   }
 
   for (const [fecha, filas] of rec.porDia) {
-    if (fecha.startsWith(prefix)) porDia.set(fecha, filas);
+    if (enPeriodo(fecha)) porDia.set(fecha, filas);
   }
 
   return { hotel: rec.hotel, grupos, porDia, totAlm, totCen };
@@ -827,66 +830,74 @@ function dedupeGruposSinHotel(){
 
 // =============== Render tabla principal ===============
 function renderTable(){
-  const destinos = new Set();
-
-  // Filtros actuales
-  const filDest = document.getElementById('filtroDestino').value || '';
-  const filHot  = document.getElementById('filtroHotel').value || '';
-  const filAno  = document.getElementById('filtroAno').value   || '';
-  const busc    = norm(document.getElementById('buscador').value || '');
-
-  // Opciones de selects (una sola vez por sesión)
-  for (const h of HOTELES) destinos.add(h.destino || '');
   const elDes = document.getElementById('filtroDestino');
   const elHot = document.getElementById('filtroHotel');
-  if (elDes && elDes.options.length === 1) {
-    [...destinos].sort((a,b)=> cmpAZ(a,b)).forEach(d => elDes.appendChild(new Option(d || '(sin)', d)));
-  }
-  if (elHot && elHot.options.length === 1) {
-    HOTELES.slice()
-      .sort((a,b)=> cmpAZ(a.nombre||a.id, b.nombre||b.id))
-      .forEach(h => elHot.appendChild(new Option(h.nombre || h.id, h.id)));
-  }
+  const filDest = elDes.value;
+  const filAno = document.getElementById('filtroAno').value;
+  const desde = document.getElementById('filtroDesde').value;
+  const hasta = document.getElementById('filtroHasta').value;
+  const errorFechas = document.getElementById('errorFechas');
+  const rangoInvalido = Boolean(desde && hasta && desde > hasta);
+  errorFechas.hidden = !rangoInvalido;
 
-  // 1) Filtrar y preparar lista de hoteles renderizables
-  const list = [];
-  const rawQuery = document.getElementById('buscador').value || '';
-  const clauses  = parseSearch(rawQuery);
-  for (const [hotelId, recRaw] of AGG.entries()) {
-    const rec = filAno ? recForYear(recRaw, filAno) : recRaw;   // aplica filtro por año
-    const h = rec.hotel || {};
-    const name = h.nombre || hotelId;
-    const destino = h.destino || '';
-    const ciudad  = h.ciudad  || '';
-
-    if (filDest && destino !== filDest) continue;
-    if (filHot  && hotelId !== filHot)  continue;
-
-    const searchBlob = norm(`${name} ${destino} ${ciudad} ${[...rec.grupos.values()].map(g=>g.nombreGrupo).join(' ')}`);
-    // Buscador avanzado (coma = OR, punto = AND)
-    if (clauses.length && !matchesHotelRec(
-          { rec, nombre: name, destino, ciudad }, 
-          clauses, 
-          filAno
-        )) {
-      continue;
-}
-
-
-    // si por año no hay datos, escondemos el hotel
-    if (filAno && rec.grupos.size === 0) continue;
-
-    list.push({
-      hotelId,
-      rec,
-      nombre: name,
-      destino,
-      ciudad,
-      totAlm: rec.totAlm,
-      totCen: rec.totCen,
-      gruposCount: rec.grupos.size
+  if (elDes.options.length === 1) {
+    const destinos = new Set(HOTELES.map(h => h.destino).filter(Boolean));
+    [...destinos].sort(cmpAZ).forEach(destino => {
+      elDes.add(new Option(destino, destino));
     });
   }
+
+  const opcionesHotel = new Map();
+  const candidatos = [];
+  const recPorHotel = new Map();
+
+  if (!rangoInvalido) {
+    for (const [hotelId, recRaw] of AGG) {
+      const { destino = '', ciudad = '' } = recRaw.hotel;
+      if (filDest && destino !== filDest) continue;
+
+      const rec = recForYear(recRaw, filAno, desde, hasta);
+      if (!rec.grupos.size) continue;
+
+      const nombre = rec.hotel.nombre || hotelId;
+      const claveHotel = JSON.stringify([norm(nombre), norm(destino), norm(ciudad)]);
+      opcionesHotel.set(claveHotel, { nombre, destino, ciudad });
+      recPorHotel.set(hotelId, rec);
+      candidatos.push({
+        hotelId, claveHotel, rec, nombre, destino, ciudad,
+        totAlm: rec.totAlm,
+        totCen: rec.totCen,
+        gruposCount: rec.grupos.size
+      });
+    }
+
+    const hotelAnterior = elHot.value;
+    const frecuencia = new Map();
+    for (const { nombre } of opcionesHotel.values()) {
+      const clave = norm(nombre);
+      frecuencia.set(clave, (frecuencia.get(clave) || 0) + 1);
+    }
+
+    elHot.replaceChildren(new Option('TODOS', ''));
+    const opciones = [...opcionesHotel].sort(([, a], [, b]) =>
+      cmpAZ(a.nombre, b.nombre) || cmpAZ(a.destino, b.destino) || cmpAZ(a.ciudad, b.ciudad)
+    );
+
+    for (const [clave, { nombre, destino, ciudad }] of opciones) {
+      const ubicacion = [destino, ciudad].filter(Boolean).join(' · ');
+      const etiqueta = frecuencia.get(norm(nombre)) > 1 && ubicacion
+        ? nombre + ' (' + ubicacion + ')'
+        : nombre;
+      elHot.add(new Option(etiqueta, clave));
+    }
+    elHot.value = opcionesHotel.has(hotelAnterior) ? hotelAnterior : '';
+  }
+
+  const clauses = parseSearch(document.getElementById('buscador').value);
+  const list = candidatos.filter(it =>
+    (!elHot.value || it.claveHotel === elHot.value) &&
+    matchesHotelRec(it, clauses, filAno)
+  );
 
   // 2) Orden A→Z por Destino y luego por Nombre
   list.sort((A,B) => cmpAZ(A.destino, B.destino) || cmpAZ(A.nombre, B.nombre));
@@ -955,9 +966,8 @@ function renderTable(){
   $tbody.off('click', 'button[data-act="ver"]');
   $tbody.on('click', 'button[data-act="ver"]', function(){
     const hid = this.dataset.hotel;
-    const recRaw = AGG.get(hid);
-    if (!recRaw) return;
-    const rec = filAno ? recForYear(recRaw, filAno) : recRaw;
+    const rec = recPorHotel.get(hid);
+    if (!rec) return;
     const row = DT.row($(this).closest('tr'));
     if (row.child.isShown()) {
       row.child.hide();
@@ -1591,7 +1601,7 @@ async function ensureXLSX(){
   if (window.XLSX) return window.XLSX;
   await new Promise((resolve, reject) => {
     const s = document.createElement('script');
-    s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.19.3/dist/xlsx.full.min.js';
+    s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
     s.onload = resolve;
     s.onerror = () => reject(new Error('No se pudo cargar XLSX'));
     document.head.appendChild(s);
@@ -1669,6 +1679,32 @@ document.getElementById('btnRecalcular').addEventListener('click', recalcAndPain
 document.getElementById('filtroDestino').addEventListener('change', renderTable);
 document.getElementById('filtroHotel').addEventListener('change', renderTable);
 document.getElementById('filtroAno').addEventListener('change', renderTable);
+
+const filtroDesde = document.getElementById('filtroDesde');
+const filtroHasta = document.getElementById('filtroHasta');
+filtroDesde.addEventListener('change', renderTable);
+filtroHasta.addEventListener('change', renderTable);
+
+document.getElementById('btnDesdeHoy').addEventListener('click', () => {
+  const partes = new Intl.DateTimeFormat('es-CL', {
+    timeZone: 'America/Santiago',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(new Date());
+  const fecha = Object.fromEntries(partes.map(({ type, value }) => [type, value]));
+  filtroDesde.value = [fecha.year, fecha.month, fecha.day].join('-');
+  filtroHasta.value = '';
+  document.getElementById('filtroAno').value = '';
+  renderTable();
+});
+
+document.getElementById('btnLimpiarFechas').addEventListener('click', () => {
+  filtroDesde.value = '';
+  filtroHasta.value = '';
+  renderTable();
+});
+
 document.getElementById('buscador').addEventListener('input', renderTable);
 
 // Estos SÍ cambian el cómputo => recalcular
