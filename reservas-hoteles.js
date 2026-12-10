@@ -933,6 +933,7 @@ function renderTable(){
         <td>${it.gruposCount}</td>
         <td>
           <button class="btn" data-act="ver" data-hotel="${it.hotelId}">Ver grupos</button>
+          <button class="btn" type="button" data-act="excel" data-hotel="${it.hotelId}">Excel</button>
           <button class="${btnCls}" data-act="reservar" data-hotel="${it.hotelId}">${btnTxt}</button>
         </td>
       </tr>
@@ -981,6 +982,13 @@ function renderTable(){
     }
   });
 
+  $tbody.off('click', 'button[data-act="excel"]');
+  $tbody.on('click', 'button[data-act="excel"]', function(){
+    const hotelId = this.dataset.hotel;
+    const rec = recPorHotel.get(hotelId);
+    if (rec) descargarExcel(new Map([[hotelId, rec]]), rec.hotel.nombre || hotelId);
+  });
+
   $tbody.off('click', 'button[data-act="reservar"]');
   $tbody.on('click', 'button[data-act="reservar"]', function(){
     abrirModalHotel(this.dataset.hotel);
@@ -988,13 +996,28 @@ function renderTable(){
 }
 
 // Subtabla: lista de grupos del hotel con Σ almuerzos/cenas
+function gruposPorIngreso(rec){
+  const hotelId = rec.hotel.id;
+  return [...rec.grupos.values()].map(grupo => {
+    let ingreso = '';
+    for (const [fecha, ocupacion] of INDEX_OCUP.get(grupo.grupoId) || []) {
+      if (ocupacion.hotelId === hotelId && (!ingreso || fecha < ingreso)) {
+        ingreso = fecha;
+      }
+    }
+    return { ...grupo, ingreso };
+  }).sort((a, b) =>
+    (a.ingreso || '9999-12-31').localeCompare(b.ingreso || '9999-12-31') ||
+    cmpAZ(nombreVisibleGrupo(a), nombreVisibleGrupo(b)) ||
+    cmpAZ(a.grupoId, b.grupoId)
+  );
+}
+
 function renderSubtablaHotel(rec){
   const hid = rec?.hotel?.id || '';
   const pension = (rec?.hotel?.pension || '').toLowerCase();  // 'media' | 'completa' | ''
 
-  // Orden A→Z por etiqueta visible
-  const arr = [...rec.grupos.values()]
-    .sort((a, b) => cmpAZ(nombreVisibleGrupo(a), nombreVisibleGrupo(b)));
+  const arr = gruposPorIngreso(rec);
 
   // filas
   const rows = arr.map(g => {
@@ -1002,7 +1025,8 @@ function renderSubtablaHotel(rec){
     const estado = calcEstadoGrupo(pension, g.noches, g.almDias, g.cenDias, g.dias);
     return `
       <tr>
-        <td>${label}</td>
+        <td>${escHTML(label)}</td>
+        <td>${g.ingreso ? g.ingreso.split('-').reverse().join('/') : '—'}</td>
         <td style="text-align:center">${g.noches}</td>
         <td style="text-transform:capitalize">${pension || '(sin dato)'}</td>
         <td style="text-align:center">${g.almDias}</td>
@@ -1026,7 +1050,7 @@ function renderSubtablaHotel(rec){
     const dC   = totCen - expC;
     tfoot = `
       <tr class="tr-total">
-        <td><b>Totales hotel</b></td>
+        <td colspan="2"><b>Totales hotel</b></td>
         <td style="text-align:center">${totNoches}</td>
         <td>completa</td>
         <td style="text-align:center"><b>${totAlm}</b> / ${expA}</td>
@@ -1041,7 +1065,7 @@ function renderSubtablaHotel(rec){
     const tag  = dT === 0 ? 'OK' : (dT > 0 ? `sobran ${dT}` : `faltan ${-dT}`);
     tfoot = `
       <tr class="tr-total">
-        <td><b>Totales hotel</b></td>
+        <td colspan="2"><b>Totales hotel</b></td>
         <td style="text-align:center">${totNoches}</td>
         <td>${pension || 'media'}</td>
         <td style="text-align:center"><b>${totAlm}</b></td>
@@ -1063,6 +1087,7 @@ function renderSubtablaHotel(rec){
       <thead>
         <tr>
           <th>Grupo</th>
+          <th>Ingreso</th>
           <th>Noches</th>
           <th>Pensión</th>
           <th>Σ Almuerzos</th>
@@ -1072,7 +1097,7 @@ function renderSubtablaHotel(rec){
           <th>Detalle</th>
         </tr>
       </thead>
-      <tbody>${rows || `<tr><td colspan="8" class="muted">Sin grupos.</td></tr>`}</tbody>
+      <tbody>${rows || `<tr><td colspan="9" class="muted">Sin grupos.</td></tr>`}</tbody>
       <tfoot>${tfoot}</tfoot>
     </table>
   `;
@@ -1610,21 +1635,31 @@ async function ensureXLSX(){
 }
 
 // =============== Export a Excel ===============
-document.getElementById('btnExportExcel').onclick = exportExcel;
-async function exportExcel(){
+document.getElementById('btnExportExcel').onclick = () => descargarExcel();
+
+function descargarExcel(registros, nombreHotel){
+  exportExcel(registros, nombreHotel).catch(error => {
+    console.error(error);
+    alert('No se pudo descargar el Excel.');
+  });
+}
+
+async function exportExcel(registros = AGG, nombreHotel = ''){
+  const hoteles = [...registros].map(([hid, rec]) => [hid, rec, gruposPorIngreso(rec)]);
   const XLSX = await ensureXLSX();
 
   // Hoja 1: Detalle día a día
   const detalle = [];
-  for (const [hid, rec] of AGG.entries()) {
-    for (const g of rec.grupos.values()) {
-      for (const [fecha, d] of g.dias.entries()) {
+  for (const [hid, rec, grupos] of hoteles) {
+    for (const g of grupos) {
+      for (const [fecha, d] of [...g.dias].sort(([a], [b]) => a.localeCompare(b))) {
         detalle.push({
           Hotel: rec.hotel.nombre || hid,
           Destino: rec.hotel.destino || '',
           Ciudad: rec.hotel.ciudad || '',
           Grupo: g.numeroNegocio,
-          NombreGrupo: g.nombreGrupo,
+          NombreGrupo: g.alias || g.nombreGrupo,
+          Ingreso: g.ingreso,
           Fecha: fecha,
           Almuerzo: d.alm,
           Cena: d.cen,
@@ -1638,14 +1673,15 @@ async function exportExcel(){
 
   // Hoja 2: Totales por grupo en hotel
   const totGrupo = [];
-  for (const [hid, rec] of AGG.entries()) {
-    for (const g of rec.grupos.values()) {
+  for (const [hid, rec, grupos] of hoteles) {
+    for (const g of grupos) {
       totGrupo.push({
         Hotel: rec.hotel.nombre || hid,
         Destino: rec.hotel.destino || '',
         Ciudad: rec.hotel.ciudad || '',
         Grupo: g.numeroNegocio,
-        NombreGrupo: g.nombreGrupo,
+        NombreGrupo: g.alias || g.nombreGrupo,
+        Ingreso: g.ingreso,
         Noches: g.noches || 0,
         'Σ Almuerzos': g.almDias || 0,
         'Σ Cenas': g.cenDias || 0,
@@ -1656,7 +1692,7 @@ async function exportExcel(){
 
   // Hoja 3: Totales por hotel
   const totHotel = [];
-  for (const [hid, rec] of AGG.entries()) {
+  for (const [hid, rec] of hoteles) {
     totHotel.push({
       Hotel: rec.hotel.nombre || hid,
       Destino: rec.hotel.destino || '',
@@ -1671,7 +1707,9 @@ async function exportExcel(){
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detalle),  'Detalle_dias');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(totGrupo), 'Totales_grupo');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(totHotel), 'Totales_hotel');
-  XLSX.writeFile(wb, `reservas_hoteles_${new Date().toISOString().slice(0,10)}.xlsx`);
+  const hotelArchivo = norm(nombreHotel).replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  const prefijo = hotelArchivo ? 'reservas_' + hotelArchivo : 'reservas_hoteles';
+  XLSX.writeFile(wb, `${prefijo}_${new Date().toISOString().slice(0,10)}.xlsx`);
 }
 
 // =============== Eventos UI ===============
