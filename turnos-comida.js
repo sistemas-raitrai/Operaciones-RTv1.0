@@ -10,15 +10,22 @@ import {
 // =========================
 // Estado en memoria
 // =========================
+const CONTROLES_TURNOS = { almuerzo: 'Alm', cena: 'Cen' };
+const HORAS_PREDETERMINADAS = {
+  almuerzo: ['12:30', '13:30', '14:30'],
+  cena: ['19:30', '20:30', '21:30']
+};
+
 const state = {
   fechaISO: null,
+  solicitudDia: 0,
+  cargandoDia: false,
+  guardandoDia: false,
   grupos: [],         // [{id, numeroNegocio, nombreGrupo, pax, coordinador}]
   config: {
     maxPax: 96,
-    horas: {
-      almuerzo: ['12:00', '13:00', '14:00'],
-      cena:     ['20:00', '21:00', '22:00']
-    }
+    cantidadTurnos: { almuerzo: 2, cena: 2 },
+    horas: { ...HORAS_PREDETERMINADAS }
   },
   asignacion: {
     almuerzo: { 1: [], 2: [], 3: [] },  // ids de grupos
@@ -34,6 +41,20 @@ function normDateISO(d = new Date()){
   const m = String(d.getMonth()+1).padStart(2,'0');
   const day = String(d.getDate()).padStart(2,'0');
   return `${y}-${m}-${day}`;
+}
+
+function turnosHabilitados(cantidad){
+  return [1, 2, 3].slice(0, cantidad);
+}
+
+function cantidadGuardada(config, tipo){
+  const cantidad = config?.cantidadTurnos?.[tipo];
+  return [1, 2, 3].includes(cantidad) ? cantidad : 3;
+}
+
+function actualizarBotonGuardar(){
+  const boton = document.getElementById('btnGuardar');
+  if (boton) boton.disabled = state.cargandoDia || state.guardandoDia;
 }
 
 function getGrupoById(id){
@@ -337,24 +358,20 @@ function renderTablaGrupos(){
     const selAlm = document.createElement('select');
     selAlm.className = 'select-turno sel-almuerzo';
     selAlm.dataset.gid = g.id;
-    selAlm.innerHTML = `
-      <option value="0">—</option>
-      <option value="1">T1</option>
-      <option value="2">T2</option>
-      <option value="3">T3</option>
-    `;
+    selAlm.add(new Option('Sin asignar', '0'));
+    for (const turno of turnosHabilitados(state.config.cantidadTurnos.almuerzo)){
+      selAlm.add(new Option(`T${turno}`, String(turno)));
+    }
     tdAlm.appendChild(selAlm);
 
     const tdCen = document.createElement('td');
     const selCen = document.createElement('select');
     selCen.className = 'select-turno sel-cena';
     selCen.dataset.gid = g.id;
-    selCen.innerHTML = `
-      <option value="0">—</option>
-      <option value="1">T1</option>
-      <option value="2">T2</option>
-      <option value="3">T3</option>
-    `;
+    selCen.add(new Option('Sin asignar', '0'));
+    for (const turno of turnosHabilitados(state.config.cantidadTurnos.cena)){
+      selCen.add(new Option(`T${turno}`, String(turno)));
+    }
     tdCen.appendChild(selCen);
 
     tr.appendChild(tdNeg);
@@ -408,6 +425,7 @@ function resetAsignacionVacia(){
 function sugerirTurnos(tipo){
   const maxPax = state.config.maxPax;
   const asign = state.asignacion[tipo];
+  const turnos = turnosHabilitados(state.config.cantidadTurnos[tipo]);
 
   asign[1] = [];
   asign[2] = [];
@@ -416,15 +434,8 @@ function sugerirTurnos(tipo){
   const gruposOrdenados = [...state.grupos].sort((a,b)=>b.pax - a.pax);
 
   for(const g of gruposOrdenados){
-    const t1 = sumPax(asign[1]);
-    const t2 = sumPax(asign[2]);
-    const t3 = sumPax(asign[3]);
-
-    const opciones = [
-      { turno:1, total:t1 },
-      { turno:2, total:t2 },
-      { turno:3, total:t3 }
-    ].sort((a,b)=>a.total - b.total);
+    const opciones = turnos.map(turno => ({ turno, total: sumPax(asign[turno]) }))
+      .sort((a,b)=>a.total - b.total);
 
     let elegido = null;
 
@@ -451,13 +462,13 @@ function syncSelectsConAsignacion(){
   document.querySelectorAll('.sel-almuerzo').forEach(sel=> sel.value = '0');
   document.querySelectorAll('.sel-cena').forEach(sel=> sel.value = '0');
 
-  for(const turno of [1,2,3]){
+  for(const turno of turnosHabilitados(state.config.cantidadTurnos.almuerzo)){
     for(const gid of state.asignacion.almuerzo[turno]){
       const sel = document.querySelector(`.sel-almuerzo[data-gid="${gid}"]`);
       if(sel) sel.value = String(turno);
     }
   }
-  for(const turno of [1,2,3]){
+  for(const turno of turnosHabilitados(state.config.cantidadTurnos.cena)){
     for(const gid of state.asignacion.cena[turno]){
       const sel = document.querySelector(`.sel-cena[data-gid="${gid}"]`);
       if(sel) sel.value = String(turno);
@@ -535,10 +546,10 @@ function aplicarAsignacionGuardada(gruposGuardados){
     const alm = Number(cfg.almuerzoTurno || 0);
     const cen = Number(cfg.cenaTurno     || 0);
 
-    if (alm >= 1 && alm <= 3){
+    if (turnosHabilitados(state.config.cantidadTurnos.almuerzo).includes(alm)){
       state.asignacion.almuerzo[alm].push(gid);
     }
-    if (cen >= 1 && cen <= 3){
+    if (turnosHabilitados(state.config.cantidadTurnos.cena).includes(cen)){
       state.asignacion.cena[cen].push(gid);
     }
   }
@@ -613,8 +624,8 @@ async function guardarTurnosDia(){
   leerConfigDesdeUI();
   reconstruirAsignacionDesdeSelects();
   const grupos = buildAsignacionPorGrupo();
-  const { maxPax, horas } = state.config;
-  const payload = { fecha, config: { maxPax, horas }, grupos, updatedAt: new Date().toISOString() };
+  const { maxPax, horas, cantidadTurnos } = state.config;
+  const payload = { fecha, config: { maxPax, horas, cantidadTurnos: { ...cantidadTurnos } }, grupos, updatedAt: new Date().toISOString() };
   const refTurnos = doc(db, 'turnosCasino', fecha);
   const servicios = [
     ['almuerzo', 'ALMUERZO HOTEL'],
@@ -623,7 +634,7 @@ async function guardarTurnosDia(){
   const asignaciones = Object.entries(grupos).flatMap(([id, grupo]) => {
     const comidas = servicios.flatMap(([tipo, nombre]) => {
       const turno = grupo[`${tipo}Turno`];
-      return [1, 2, 3].includes(turno) ? [{ nombre, hora: horas[tipo][turno - 1] }] : [];
+      return turnosHabilitados(cantidadTurnos[tipo]).includes(turno) ? [{ nombre, hora: horas[tipo][turno - 1] }] : [];
     });
     return comidas.length ? [{ ref: doc(db, 'grupos', id), grupo, comidas }] : [];
   });
@@ -703,7 +714,7 @@ function renderTurnos(){
 
   for(const bloque of bloques){
     const tipo = bloque.tipo;
-    for(let t=1;t<=3;t++){
+    for(const t of turnosHabilitados(state.config.cantidadTurnos[tipo])){
       const ids = state.asignacion[tipo][t] || [];
       const total = sumPax(ids);
       const hora = bloque.horas[t-1] || '—';
@@ -771,7 +782,7 @@ function renderTextoWhats(){
 
   function pushBloque(tipo,label,horas){
     lineas.push(`➡️ ${label.toUpperCase()}:`);
-    for(let t=1;t<=3;t++){
+    for(const t of turnosHabilitados(state.config.cantidadTurnos[tipo])){
       const ids = state.asignacion[tipo][t] || [];
       const total = sumPax(ids);
       const hora = horas[t-1] || '—';
@@ -836,93 +847,95 @@ function leerConfigDesdeUI(){
   ];
 }
 
-async function cargarDia(fechaISO){
-  state.fechaISO = fechaISO;
-
-  // 1) Cargar grupos para ese día
-  state.grupos = await cargarGruposDelDia(fechaISO);
-
-  // 2) Config base desde la UI (por si no hay nada guardado)
-  leerConfigDesdeUI();
-
-  let encontradaGuardada = false;
-
-  // 3) Intentar leer documento turnosCasino/{fechaISO}
-  try{
-    const ref = doc(db, 'turnosCasino', fechaISO);
-    const snap = await getDoc(ref);
-
-    if (snap.exists()){
-      const data = snap.data() || {};
-      encontradaGuardada = true;
-
-      // Config guardada
-      if (data.config){
-        if (typeof data.config.maxPax === 'number'){
-          state.config.maxPax = data.config.maxPax;
-        }
-        if (data.config.horas){
-          if (Array.isArray(data.config.horas.almuerzo)){
-            state.config.horas.almuerzo = data.config.horas.almuerzo;
-          }
-          if (Array.isArray(data.config.horas.cena)){
-            state.config.horas.cena = data.config.horas.cena;
-          }
-        }
-      }
-
-      // Asignación por grupo
-      aplicarAsignacionGuardada(data.grupos || {});
-    }else{
-      // Si NO hay datos guardados → sugerencia automática
-      resetAsignacionVacia();
-      sugerirTurnos('almuerzo');
-      sugerirTurnos('cena');
+function renderControlesCantidadTurnos(){
+  for (const [tipo, sufijo] of Object.entries(CONTROLES_TURNOS)){
+    const cantidad = state.config.cantidadTurnos[tipo];
+    document.getElementById(`cantidadTurnos${sufijo}`).value = String(cantidad);
+    for (const turno of [1, 2, 3]){
+      const input = document.getElementById(`hora${sufijo}${turno}`);
+      input.hidden = turno > cantidad;
+      input.disabled = turno > cantidad;
     }
-  }catch(err){
-    console.error('[TurnosComidas] Error al cargar turnos guardados', err);
-    resetAsignacionVacia();
-    sugerirTurnos('almuerzo');
-    sugerirTurnos('cena');
   }
+}
 
-  // 4) Renderizar tabla + selects + tarjetas
+function cambiarCantidadTurnos(tipo, cantidad){
+  reconstruirAsignacionDesdeSelects();
+  const turnoAnterior = state.config.cantidadTurnos[tipo];
+  const desplazados = [];
+  for (let turno = cantidad + 1; turno <= turnoAnterior; turno++){
+    desplazados.push(...state.asignacion[tipo][turno]);
+    state.asignacion[tipo][turno] = [];
+  }
+  state.config.cantidadTurnos[tipo] = cantidad;
+  renderControlesCantidadTurnos();
   renderTablaGrupos();
   syncSelectsConAsignacion();
   renderTurnos();
   renderTextoWhats();
 
-  // 5) Reflejar config actual en los inputs de la UI
-  const maxInput = document.getElementById('maxPaxTurno');
-  if (maxInput){
-    maxInput.value = state.config.maxPax;
+  if (desplazados.length){
+    const nombres = desplazados.map(id => {
+      const grupo = getGrupoById(id);
+      return grupo ? [grupo.numeroNegocio, grupo.nombreGrupo].filter(Boolean).join(' · ') : id;
+    });
+    alert(`Grupos que quedaron sin turno de ${tipo}:\n${nombres.join('\n')}`);
   }
-  const [alm1,alm2,alm3] = state.config.horas.almuerzo;
-  const [cen1,cen2,cen3] = state.config.horas.cena;
-  const ids  = ['horaAlm1','horaAlm2','horaAlm3','horaCen1','horaCen2','horaCen3'];
-  const vals = [alm1,alm2,alm3,cen1,cen2,cen3];
-
-  ids.forEach((id, idx)=>{
-    const el = document.getElementById(id);
-    if (el && vals[idx]){
-      el.value = vals[idx];
-    }
-  });
-
-  // 6) Setear fecha en input
-  const inputFecha = document.getElementById('fechaTurno');
-  if (inputFecha){
-    inputFecha.value = fechaISO;
-  }
-
-  console.log(
-    '[TurnosComidas] Grupos cargados para',
-    fechaISO,
-    state.grupos,
-    encontradaGuardada ? '(con asignación guardada)' : '(sin asignación guardada)'
-  );
 }
 
+async function cargarDia(fechaISO){
+  const solicitud = ++state.solicitudDia;
+  state.cargandoDia = true;
+  actualizarBotonGuardar();
+
+  try {
+    const [grupos, guardado] = await Promise.all([
+      cargarGruposDelDia(fechaISO),
+      getDoc(doc(db, 'turnosCasino', fechaISO))
+    ]);
+    if (solicitud !== state.solicitudDia) return;
+
+    const data = guardado.exists() ? guardado.data() : null;
+    const config = data?.config;
+    state.fechaISO = fechaISO;
+    state.grupos = grupos;
+    state.config.maxPax = typeof config?.maxPax === 'number' ? config.maxPax : 96;
+
+    for (const [tipo, sufijo] of Object.entries(CONTROLES_TURNOS)){
+      state.config.cantidadTurnos[tipo] = data ? cantidadGuardada(config, tipo) : 2;
+      state.config.horas[tipo] = HORAS_PREDETERMINADAS[tipo].map((hora, indice) =>
+        config?.horas?.[tipo]?.[indice] || hora);
+      state.config.horas[tipo].forEach((hora, indice) => {
+        document.getElementById(`hora${sufijo}${indice + 1}`).value = hora;
+      });
+    }
+    document.getElementById('maxPaxTurno').value = state.config.maxPax;
+
+    if (data){
+      aplicarAsignacionGuardada(data.grupos || {});
+    } else {
+      resetAsignacionVacia();
+      sugerirTurnos('almuerzo');
+      sugerirTurnos('cena');
+    }
+
+    renderControlesCantidadTurnos();
+    renderTablaGrupos();
+    syncSelectsConAsignacion();
+    renderTurnos();
+    renderTextoWhats();
+  } catch (error){
+    if (solicitud !== state.solicitudDia) return;
+    console.error('[TurnosComidas] Error al cargar el día', error);
+    document.getElementById('fechaTurno').value = state.fechaISO || '';
+    alert('No se pudieron cargar los turnos de esa fecha. Vuelve a seleccionarla.');
+  } finally {
+    if (solicitud === state.solicitudDia){
+      state.cargandoDia = false;
+      actualizarBotonGuardar();
+    }
+  }
+}
 
 
 // Exporta la planificación persistida, usando los horarios de cada fecha.
@@ -939,10 +952,11 @@ function prepararTurnosExportacion(documentos){
     ];
     const bloques = servicios.flatMap(([tipo, servicio]) => {
       const horas = guardado.config?.horas?.[tipo];
-      return [1, 2, 3, 0].map(turno => {
+      const turnos = turnosHabilitados(cantidadGuardada(guardado.config, tipo));
+      return [...turnos, 0].map(turno => {
         const asignados = grupos.filter(([, grupo]) => {
           const numero = Number(grupo[`${tipo}Turno`]);
-          return turno ? numero === turno : ![1, 2, 3].includes(numero);
+          return turno ? numero === turno : !turnos.includes(numero);
         }).map(([idGrupo, grupo]) => ({
           negocio: String(grupo.numeroNegocio ?? ''),
           nombre: String(grupo.nombreGrupo || idGrupo),
@@ -1111,6 +1125,11 @@ function initTurnosComidas(){
     });
   }
 
+  for (const [tipo, sufijo] of Object.entries(CONTROLES_TURNOS)){
+    const selector = document.getElementById(`cantidadTurnos${sufijo}`);
+    selector.addEventListener('change', () => cambiarCantidadTurnos(tipo, Number(selector.value)));
+  }
+
   const maxPaxInput = document.getElementById('maxPaxTurno');
   if(maxPaxInput){
     maxPaxInput.addEventListener('change', ()=>{
@@ -1162,11 +1181,14 @@ function initTurnosComidas(){
   const btnGuardar = document.getElementById('btnGuardar');
   if(btnGuardar){
     btnGuardar.addEventListener('click', async ()=>{
-      btnGuardar.disabled = true;
+      if (state.cargandoDia || state.guardandoDia) return;
+      state.guardandoDia = true;
+      actualizarBotonGuardar();
       try {
         await guardarTurnosDia();
       } finally {
-        btnGuardar.disabled = false;
+        state.guardandoDia = false;
+        actualizarBotonGuardar();
       }
     });
   }
