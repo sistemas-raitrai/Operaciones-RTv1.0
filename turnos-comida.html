@@ -49,7 +49,8 @@
       color:#6b7280;
       font-size:.7rem;
     }
-    .turnos-header .field input {
+    .turnos-header .field input,
+    .turnos-header .field select {
       padding:.3rem .5rem;
       border-radius:999px;
       border:1px solid #d1d5db;
@@ -73,6 +74,7 @@
       color:#111827;
       border-color:#d1d5db;
     }
+    .btn-small:disabled { opacity:.6; cursor:wait; }
     .btn-small + .btn-small { margin-left:.25rem; }
 
     .panel-box {
@@ -260,7 +262,6 @@
     .export-turnos .turnos-header { margin:0; padding:0; border:0; }
     .export-turnos .export-turnos-campos { margin:0; align-items:end; }
     .export-turnos .btn-small { margin:0; }
-    .export-turnos .btn-small:disabled { opacity:.6; cursor:wait; }
     #exportTurnosEstado { font-size:.85rem; margin:.45rem 0 0; }
     #exportTurnosEstado:empty { margin:0; }
   </style>
@@ -289,19 +290,29 @@
           <input type="number" id="maxPaxTurno" min="1" value="96" />
         </div>
         <div class="field">
-          <label>Horarios Almuerzo</label>
+          <label for="cantidadTurnosAlm">Turnos de almuerzo</label>
+          <select id="cantidadTurnosAlm">
+            <option value="1">1 turno</option>
+            <option value="2" selected>2 turnos</option>
+            <option value="3">3 turnos</option>
+          </select>
           <div style="display:flex;gap:.25rem;">
-            <input type="time" id="horaAlm1" value="12:30" />
-            <input type="time" id="horaAlm2" value="13:30" />
-            <input type="time" id="horaAlm3" value="14:30" />
+            <input type="time" id="horaAlm1" aria-label="Almuerzo, horario del turno 1" value="12:30" />
+            <input type="time" id="horaAlm2" aria-label="Almuerzo, horario del turno 2" value="13:30" />
+            <input type="time" id="horaAlm3" aria-label="Almuerzo, horario del turno 3" hidden value="14:30" />
           </div>
         </div>
         <div class="field">
-          <label>Horarios Cena</label>
+          <label for="cantidadTurnosCen">Turnos de cena</label>
+          <select id="cantidadTurnosCen">
+            <option value="1">1 turno</option>
+            <option value="2" selected>2 turnos</option>
+            <option value="3">3 turnos</option>
+          </select>
           <div style="display:flex;gap:.25rem;">
-            <input type="time" id="horaCen1" value="19:30" />
-            <input type="time" id="horaCen2" value="20:30" />
-            <input type="time" id="horaCen3" value="21:30" />
+            <input type="time" id="horaCen1" aria-label="Cena, horario del turno 1" value="19:30" />
+            <input type="time" id="horaCen2" aria-label="Cena, horario del turno 2" value="20:30" />
+            <input type="time" id="horaCen3" aria-label="Cena, horario del turno 3" hidden value="21:30" />
           </div>
         </div>
         <div class="field">
@@ -421,7 +432,7 @@
   
       await import('./firebase-init.js');
       await import('./script.js');          // si quieres reutilizar header/usuario/reloj
-      await import('./turnos-comida.js?v=turnos-itinerario-1');   // 👈 MISMO NOMBRE QUE EL ARCHIVO JS
+      await import('./turnos-comida.js?v=turnos-configurables-1');   // 👈 MISMO NOMBRE QUE EL ARCHIVO JS
     })();
   </script>
 </body>
