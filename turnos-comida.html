@@ -256,6 +256,13 @@
         margin-left:0;
       }
     }
+    .export-turnos { margin-bottom:.9rem; }
+    .export-turnos .turnos-header { margin:0; padding:0; border:0; }
+    .export-turnos .export-turnos-campos { margin:0; align-items:end; }
+    .export-turnos .btn-small { margin:0; }
+    .export-turnos .btn-small:disabled { opacity:.6; cursor:wait; }
+    #exportTurnosEstado { font-size:.85rem; margin:.45rem 0 0; }
+    #exportTurnosEstado:empty { margin:0; }
   </style>
 </head>
 <body class="itinerario-page"><!-- puedes usar otra clase si tienes una para módulos nuevos -->
@@ -305,6 +312,25 @@
           </div>
         </div>
       </div>
+    </section>
+
+    <section class="panel-box export-turnos" aria-labelledby="exportTurnosTitulo">
+      <h3 id="exportTurnosTitulo">Exportar turnos guardados</h3>
+      <div class="turnos-header">
+        <div class="field-group export-turnos-campos">
+          <div class="field">
+            <label for="exportTurnosDesde">Desde</label>
+            <input type="date" id="exportTurnosDesde" required />
+          </div>
+          <div class="field">
+            <label for="exportTurnosHasta">Hasta</label>
+            <input type="date" id="exportTurnosHasta" required />
+          </div>
+          <button type="button" class="btn-small" data-export-turnos="pdf">Descargar PDF</button>
+          <button type="button" class="btn-small secondary" data-export-turnos="xlsx">Descargar Excel</button>
+        </div>
+      </div>
+      <p id="exportTurnosEstado" role="status" aria-live="polite"></p>
     </section>
 
     <!-- CONTENIDO PRINCIPAL: DOS COLUMNAS -->
@@ -383,6 +409,10 @@
   <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/choices.js/public/assets/scripts/choices.min.js"></script>
 
+  <script defer src="https://cdn.jsdelivr.net/npm/jspdf@3.0.4/dist/jspdf.umd.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/jspdf-autotable@5.0.2/dist/jspdf.plugin.autotable.min.js"></script>
+  <script defer src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+
   <!-- Bootstrap del encabezado + módulo -->
   <script type="module">
     (async () => {
@@ -391,7 +421,7 @@
   
       await import('./firebase-init.js');
       await import('./script.js');          // si quieres reutilizar header/usuario/reloj
-      await import('./turnos-comida.js');   // 👈 MISMO NOMBRE QUE EL ARCHIVO JS
+      await import('./turnos-comida.js?v=turnos-itinerario-1');   // 👈 MISMO NOMBRE QUE EL ARCHIVO JS
     })();
   </script>
 </body>
