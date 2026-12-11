@@ -1,10 +1,10 @@
-// turnos-comidas.js
+// turnos-comida.js
 // Asignador de turnos de comida (almuerzo / cena) para Bariloche.
-// Versión inicial: trabaja en memoria con datos de prueba.
 
 import { app, db } from './firebase-init.js';
 import {
-  collection, getDocs, doc, getDoc, setDoc
+  collection, getDocs, doc, getDoc, runTransaction,
+  getDocsFromServer, query, where, orderBy, documentId
 } from 'https://www.gstatic.com/firebasejs/11.7.3/firebase-firestore.js';
 
 // =========================
@@ -544,11 +544,64 @@ function aplicarAsignacionGuardada(gruposGuardados){
   }
 }
 
-/**
- * Guarda el día actual en turnosCasino/{fechaISO}.
- */
+function minutosHoraTurno(hora){
+  if (typeof hora !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(hora)) return null;
+  const [horas, minutos] = hora.split(':').map(Number);
+  return horas * 60 + minutos;
+}
+
+function sincronizarComidasDelDia(actividades, comidas){
+  const dia = Array.isArray(actividades) ? actividades.slice() : [];
+  const pendientes = [];
+  let actualizadas = 0;
+
+  for (const { nombre, hora } of comidas){
+    const indices = [];
+    dia.forEach((actividad, indice) => {
+      const titulo = String(actividad?.actividad || actividad?.servicioNombre || '')
+        .trim().replace(/\s+/g, ' ').toUpperCase();
+      if (titulo === nombre) indices.push(indice);
+    });
+
+    if (indices.length !== 1){
+      pendientes.push(`${nombre}: ${indices.length ? 'actividad duplicada' : 'actividad no encontrada'}`);
+      continue;
+    }
+
+    const indice = indices[0];
+    const actividad = dia[indice];
+    const nuevoInicio = minutosHoraTurno(hora);
+    if (nuevoInicio === null){
+      pendientes.push(`${nombre}: horario de turno inválido`);
+      continue;
+    }
+    if (actividad.horaInicio === hora) continue;
+
+    const inicio = minutosHoraTurno(actividad.horaInicio);
+    const fin = minutosHoraTurno(actividad.horaFin);
+    const actualizada = { ...actividad, horaInicio: hora };
+    if (inicio !== null && fin !== null){
+      const duracion = (fin - inicio + 1440) % 1440;
+      const nuevoFin = (nuevoInicio + duracion) % 1440;
+      actualizada.horaFin = [
+        Math.floor(nuevoFin / 60),
+        nuevoFin % 60
+      ].map(valor => String(valor).padStart(2, '0')).join(':');
+    } else if (actividad.horaFin){
+      pendientes.push(`${nombre}: no se pudo calcular la duración anterior`);
+      continue;
+    }
+
+    dia[indice] = actualizada;
+    actualizadas++;
+  }
+
+  return { dia, actualizadas, pendientes };
+}
+
 async function guardarTurnosDia(){
-  if (!state.fechaISO){
+  const fecha = state.fechaISO;
+  if (!fecha){
     alert('Selecciona una fecha antes de guardar.');
     return;
   }
@@ -557,35 +610,63 @@ async function guardarTurnosDia(){
     return;
   }
 
-  try{
-    // Aseguramos que config esté alineada con la UI
-    leerConfigDesdeUI();
+  leerConfigDesdeUI();
+  reconstruirAsignacionDesdeSelects();
+  const grupos = buildAsignacionPorGrupo();
+  const { maxPax, horas } = state.config;
+  const payload = { fecha, config: { maxPax, horas }, grupos, updatedAt: new Date().toISOString() };
+  const refTurnos = doc(db, 'turnosCasino', fecha);
+  const servicios = [
+    ['almuerzo', 'ALMUERZO HOTEL'],
+    ['cena', 'CENA HOTEL']
+  ];
+  const asignaciones = Object.entries(grupos).flatMap(([id, grupo]) => {
+    const comidas = servicios.flatMap(([tipo, nombre]) => {
+      const turno = grupo[`${tipo}Turno`];
+      return [1, 2, 3].includes(turno) ? [{ nombre, hora: horas[tipo][turno - 1] }] : [];
+    });
+    return comidas.length ? [{ ref: doc(db, 'grupos', id), grupo, comidas }] : [];
+  });
 
-    // Reconstruimos asignación por si hubo cambios manuales
-    reconstruirAsignacionDesdeSelects();
-
-    const gruposAsign = buildAsignacionPorGrupo();
-
-    const ref = doc(db, 'turnosCasino', state.fechaISO);
-    const payload = {
-      fecha: state.fechaISO,
-      config: {
-        maxPax: state.config.maxPax,
-        horas: {
-          almuerzo: state.config.horas.almuerzo,
-          cena:     state.config.horas.cena
+  try {
+    // Los turnos y las actualizaciones válidas se confirman en la misma operación.
+    const resultado = await runTransaction(db, async transaccion => {
+      const snapshots = await Promise.all(asignaciones.map(({ ref }) => transaccion.get(ref)));
+      let totalActualizadas = 0;
+      const pendientes = [];
+      asignaciones.forEach(({ ref, grupo, comidas }, indice) => {
+        const snapshot = snapshots[indice];
+        const nombre = [grupo.numeroNegocio, grupo.nombreGrupo].filter(Boolean).join(' · ') || ref.id;
+        if (!snapshot.exists()){
+          pendientes.push(`${nombre}: grupo no encontrado`);
+          return;
         }
-      },
-      grupos: gruposAsign,
-      updatedAt: new Date().toISOString()
-    };
 
-    await setDoc(ref, payload);
-    console.log('[TurnosComidas] Turnos guardados en', ref.path, payload);
-    alert('Turnos guardados correctamente en la base de datos.');
-  }catch(err){
-    console.error('[TurnosComidas] Error al guardar turnos', err);
-    alert('Ocurrió un error al guardar los turnos.');
+        const actividades = snapshot.data().itinerario?.[fecha];
+        const { dia, actualizadas, pendientes: avisos } = sincronizarComidasDelDia(actividades, comidas);
+        if (actualizadas){
+          transaccion.update(ref, { [`itinerario.${fecha}`]: dia });
+          totalActualizadas += actualizadas;
+        }
+        pendientes.push(...avisos.map(aviso => `${nombre} · ${aviso}`));
+      });
+      transaccion.set(refTurnos, payload);
+      return { totalActualizadas, pendientes };
+    });
+
+    const lineas = [
+      `Turnos guardados para el ${formatearFechaHumana(fecha)}.`,
+      `Actividades actualizadas: ${resultado.totalActualizadas}.`
+    ];
+    if (resultado.pendientes.length){
+      lineas.push('', 'Revisar en el itinerario:', ...resultado.pendientes);
+    }
+    alert(lineas.join('\n'));
+  } catch (error){
+    console.error('[TurnosComidas] Error al guardar turnos e itinerarios', error);
+    alert(error.code === 'permission-denied'
+      ? 'No se guardaron los cambios. Tu cuenta necesita permiso para guardar los turnos y editar los itinerarios de los grupos asignados.'
+      : 'No se guardaron los cambios. Intenta guardar los turnos nuevamente.');
   }
 }
 
@@ -844,9 +925,182 @@ async function cargarDia(fechaISO){
 
 
 
+// Exporta la planificación persistida, usando los horarios de cada fecha.
+function prepararTurnosExportacion(documentos){
+  return documentos.map(documento => {
+    const guardado = documento.data();
+    const capacidad = guardado.config?.maxPax ?? '';
+    const grupos = Object.entries(guardado.grupos || {})
+      .filter(([, grupo]) => grupo)
+      .sort(([, a], [, b]) => String(a.nombreGrupo || '').localeCompare(String(b.nombreGrupo || ''), 'es'));
+    const servicios = [
+      ['almuerzo', 'Almuerzo'],
+      ['cena', 'Cena']
+    ];
+    const bloques = servicios.flatMap(([tipo, servicio]) => {
+      const horas = guardado.config?.horas?.[tipo];
+      return [1, 2, 3, 0].map(turno => {
+        const asignados = grupos.filter(([, grupo]) => {
+          const numero = Number(grupo[`${tipo}Turno`]);
+          return turno ? numero === turno : ![1, 2, 3].includes(numero);
+        }).map(([idGrupo, grupo]) => ({
+          negocio: String(grupo.numeroNegocio ?? ''),
+          nombre: String(grupo.nombreGrupo || idGrupo),
+          coordinador: String(grupo.coordinador || ''),
+          pax: Number(grupo.pax) || 0
+        }));
+        return {
+          servicio,
+          turno: turno || 'Sin asignar',
+          hora: turno ? horas?.[turno - 1] || '' : '',
+          grupos: asignados,
+          total: asignados.reduce((suma, grupo) => suma + grupo.pax, 0)
+        };
+      }).filter(bloque => bloque.turno !== 'Sin asignar' || bloque.grupos.length);
+    });
+    return { fecha: documento.id, capacidad, bloques };
+  });
+}
+
+function descargarTurnosExcel(dias, nombre){
+  const xlsx = window.XLSX;
+  if (!xlsx) throw new Error('No se pudo cargar el generador de Excel.');
+
+  const resumen = [['Fecha', 'Servicio', 'Turno', 'Hora', 'Grupos', 'Pax', 'Capacidad por turno']];
+  const detalle = [['Fecha', 'Servicio', 'Turno', 'Hora', 'N.º negocio', 'Grupo', 'Coordinador', 'Pax']];
+
+  for (const { fecha, capacidad, bloques } of dias){
+    for (const { servicio, turno, hora, grupos, total } of bloques){
+      resumen.push([fecha, servicio, turno, hora, grupos.length, total, turno === 'Sin asignar' ? '' : capacidad]);
+      for (const grupo of grupos){
+        detalle.push([fecha, servicio, turno, hora, grupo.negocio, grupo.nombre, grupo.coordinador, grupo.pax]);
+      }
+    }
+  }
+
+  const libro = xlsx.utils.book_new();
+  for (const [titulo, filas, anchos] of [
+    ['Resumen por turno', resumen, [13, 14, 14, 10, 10, 10, 22]],
+    ['Detalle por grupo', detalle, [13, 14, 14, 10, 15, 42, 30, 10]]
+  ]){
+    const hoja = xlsx.utils.aoa_to_sheet(filas);
+    hoja['!cols'] = anchos.map(wch => ({ wch }));
+    hoja['!autofilter'] = { ref: hoja['!ref'] };
+    xlsx.utils.book_append_sheet(libro, hoja, titulo);
+  }
+  xlsx.writeFile(libro, `${nombre}.xlsx`);
+}
+
+function descargarTurnosPdf(dias, desde, hasta, nombre){
+  const JsPdf = window.jspdf?.jsPDF;
+  if (!JsPdf) throw new Error('No se pudo cargar el generador de PDF.');
+
+  const pdf = new JsPdf({ orientation: 'landscape', format: 'a4' });
+  const autoTable = window.jspdfAutoTable?.autoTable;
+  if (!pdf.autoTable && !autoTable) throw new Error('No se pudo cargar el componente de tablas del PDF.');
+  const tabla = options => autoTable ? autoTable(pdf, options) : pdf.autoTable(options);
+
+  dias.forEach(({ fecha, capacidad, bloques }, indice) => {
+    if (indice) pdf.addPage();
+    const filas = [];
+
+    for (const { servicio, turno, hora, grupos, total } of bloques){
+      const titulo = turno === 'Sin asignar' ? `${servicio} · Sin asignar` : `${servicio} · Turno ${turno}${hora ? ` · ${hora}` : ''}`;
+      filas.push([
+        { content: titulo, colSpan: 3, styles: { fillColor: [229, 234, 246], fontStyle: 'bold' } },
+        { content: String(total), styles: { fillColor: [229, 234, 246], fontStyle: 'bold' } }
+      ]);
+      if (!grupos.length) filas.push([{ content: 'Sin grupos asignados', colSpan: 4 }]);
+      for (const grupo of grupos){
+        filas.push([grupo.negocio, grupo.nombre, grupo.coordinador, grupo.pax]);
+      }
+    }
+
+    tabla({
+      margin: { top: 37, right: 14, bottom: 15, left: 14 },
+      head: [['N.º negocio', 'Grupo', 'Coordinador', 'Pax']],
+      body: filas,
+      headStyles: { fillColor: [37, 38, 74] },
+      rowPageBreak: 'avoid',
+      styles: { fontSize: 9, cellPadding: 2 },
+      columnStyles: { 0: { cellWidth: 26 }, 3: { cellWidth: 18, halign: 'right' } },
+      willDrawPage: () => {
+        pdf.setFontSize(16);
+        pdf.text('Rai Trai | Turnos de comida · Bariloche', 14, 15);
+        pdf.setFontSize(10);
+        pdf.text(`Período: ${formatearFechaHumana(desde)} al ${formatearFechaHumana(hasta)}`, 14, 22);
+        pdf.text(`Servicio: ${formatearFechaHumana(fecha)}${capacidad !== '' ? ` · Capacidad: ${capacidad} pax por turno` : ''}`, 14, 29);
+      }
+    });
+  });
+
+  const totalPaginas = pdf.getNumberOfPages();
+  for (let pagina = 1; pagina <= totalPaginas; pagina++){
+    pdf.setPage(pagina);
+    pdf.setFontSize(9);
+    pdf.text(`${pagina} / ${totalPaginas}`, 283, 201, { align: 'right' });
+  }
+  pdf.save(`${nombre}.pdf`);
+}
+
+function iniciarExportacionTurnos(hoyISO){
+  const desdeInput = document.getElementById('exportTurnosDesde');
+  const hastaInput = document.getElementById('exportTurnosHasta');
+  const mensaje = document.getElementById('exportTurnosEstado');
+  const botones = document.querySelectorAll('[data-export-turnos]');
+  if (!desdeInput || !hastaInput || !mensaje) return;
+
+  desdeInput.value = hoyISO;
+  hastaInput.value = hoyISO;
+
+  async function exportar(formato){
+    const desde = desdeInput.value;
+    const hasta = hastaInput.value;
+    const fechaISO = /^\d{4}-\d{2}-\d{2}$/;
+    if (!fechaISO.test(desde) || !fechaISO.test(hasta) || desde > hasta){
+      mensaje.textContent = 'Selecciona un rango válido. La fecha Desde debe ser igual o anterior a Hasta.';
+      return;
+    }
+
+    botones.forEach(boton => { boton.disabled = true; });
+    mensaje.textContent = 'Consultando turnos guardados…';
+    try {
+      const consulta = query(collection(db, 'turnosCasino'),
+        where(documentId(), '>=', desde),
+        where(documentId(), '<=', hasta),
+        orderBy(documentId()));
+      const resultado = await getDocsFromServer(consulta);
+      if (resultado.empty){
+        mensaje.textContent = 'No hay turnos guardados en el rango seleccionado.';
+        return;
+      }
+
+      const dias = prepararTurnosExportacion(resultado.docs);
+      const nombre = `turnos-comida-bariloche_${desde}_${hasta}`;
+      if (formato === 'pdf') descargarTurnosPdf(dias, desde, hasta, nombre);
+      else descargarTurnosExcel(dias, nombre);
+      mensaje.textContent = `Descarga iniciada. Fechas exportadas: ${dias.length}.`;
+    } catch (error){
+      console.error('[TurnosComidas] Error al exportar', error);
+      mensaje.textContent = error.code === 'permission-denied'
+        ? 'Tu cuenta no tiene permiso para consultar el rango de turnos guardados.'
+        : error.code
+          ? 'No se pudieron consultar los turnos guardados. Intenta nuevamente.'
+          : `No se pudo generar el archivo. ${error.message}`;
+    } finally {
+      botones.forEach(boton => { boton.disabled = false; });
+    }
+  }
+
+  botones.forEach(boton => {
+    boton.addEventListener('click', () => exportar(boton.dataset.exportTurnos));
+  });
+}
+
 // Inicialización principal
 function initTurnosComidas(){
   const hoyISO = normDateISO();
+  iniciarExportacionTurnos(hoyISO);
 
   const inputFecha = document.getElementById('fechaTurno');
   if(inputFecha){
@@ -907,8 +1161,13 @@ function initTurnosComidas(){
 
   const btnGuardar = document.getElementById('btnGuardar');
   if(btnGuardar){
-    btnGuardar.addEventListener('click', ()=>{
-      guardarTurnosDia();
+    btnGuardar.addEventListener('click', async ()=>{
+      btnGuardar.disabled = true;
+      try {
+        await guardarTurnosDia();
+      } finally {
+        btnGuardar.disabled = false;
+      }
     });
   }
 
