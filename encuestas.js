@@ -857,7 +857,7 @@ function actualizarKpis(filas) {
   const programadas = encuestas.filter(fila => fila.estado === "programada").length;
 
   const totalRespuestas = encuestas.reduce(
-    (total, fila) => total + Number(fila.encuesta.totalRespuestas || 0),
+    (total, fila) => total + Number(fila.encuesta.totalRespuestasVigentes ?? fila.encuesta.totalRespuestas ?? 0),
     0
   );
 
@@ -911,9 +911,7 @@ function renderTabla(filas) {
 
       const respondieron =
         Number(
-          encuesta
-            ?.totalRespuestas ||
-          0
+          encuesta?.totalRespuestasVigentes ?? encuesta?.totalRespuestas ?? 0
         );
 
       const porcentaje =
@@ -2926,16 +2924,13 @@ async function abrirGestionGrupo(
       getDestino(grupo)
     );
 
-    let actividades =
-      extraerActividadesGrupo(
-        grupo
-      );
-
-    actividades =
-      await cargarProveedoresActividades(
-        grupo,
-        actividades
-      );
+    const gruposEncuesta = [grupo, ...(state.encuestaActual?.grupoDocIds || (Array.isArray(grupo.grupoDocIds) ? grupo.grupoDocIds : []))
+      .map(id => state.grupos.find(item => item.id === id)).filter(Boolean)]
+      .filter((item, i, lista) => lista.findIndex(g => g.id === item.id) === i);
+    const listasActividades = await Promise.all(gruposEncuesta.map(item =>
+      cargarProveedoresActividades(item, extraerActividadesGrupo(item))));
+    const actividades = [...new Map(listasActividades.flat().reverse()
+      .map(item => [item.slug || slug(item.nombre), item])).values()].reverse();
 
     state.actividades =
       aplicarReglas(
@@ -2948,14 +2943,18 @@ async function abrirGestionGrupo(
       vuelos,
       coordinadoresDetectados
     ] = await Promise.all([
-      cargarHoteles(grupo),
-      cargarVuelosGrupo(grupo),
-      Promise.all(
-        (state.encuestaActual?.grupoDocIds?.length
-          ? state.encuestaActual.grupoDocIds.map(id => state.grupos.find(item => item.id === id)).filter(Boolean)
-          : [grupo]
-        ).map(item => cargarCoordinadores(item))
-      ).then(listas => unificarCoordinadores(listas.flat()))
+      Promise.all(gruposEncuesta.map(cargarHoteles)).then(listas => {
+        const mapa = new Map();
+        for (const item of listas.flat()) {
+          const clave = getClaveServicio(item) || getClaveAlternativaServicio(item);
+          if (!mapa.has(clave)) mapa.set(clave, item);
+        }
+        return [...mapa.values()];
+      }),
+      Promise.all(gruposEncuesta.map(cargarVuelosGrupo)).then(listas =>
+        [...new Map(listas.flat().map(item => [item.id, item])).values()]),
+      Promise.all(gruposEncuesta.map(item => cargarCoordinadores(item)))
+        .then(listas => unificarCoordinadores(listas.flat()))
     ]);
 
     const transportesDetectados =
@@ -3084,9 +3083,10 @@ function configurarModalGrupo() {
   $("resumenGrupo").textContent =
     getNombreGrupo(grupo);
 
-  $("resumenNegocio").textContent =
-    getNumeroNegocio(grupo) ||
-    "—";
+  const fichasCompartidas = (encuesta?.grupoDocIds || [])
+    .map(id => state.grupos.find(item => item.id === id)).filter(Boolean);
+  $("resumenNegocio").textContent = [...new Set([grupo, ...fichasCompartidas]
+    .map(getNumeroNegocio).filter(Boolean))].join(" / ") || "—";
 
   $("resumenDestino").textContent =
     getDestino(grupo) ||
@@ -4633,6 +4633,28 @@ async function guardarCambiosEncuesta() {
   }
 }
 
+async function sincronizarNominaEncuesta() {
+  if (!state.encuestaActual?.id) return;
+  if (!confirm("¿Actualizar la nómina de esta encuesta? Se conservarán las respuestas y el enlace.")) return;
+  const boton = $("btnSincronizarNomina");
+  if (boton) boton.disabled = true;
+  try {
+    const respuesta = await postInterno(FUNCTION_URLS.actualizar, {
+      encuestaId: state.encuestaActual.id, modo: "sincronizar_nomina"
+    });
+    await refrescarEncuestaActual();
+    await cargarGestionActual();
+    configurarModalGrupo();
+    buscar();
+    const r = respuesta.resumenNomina;
+    mostrarModalMensaje("ok", `Nómina sincronizada: ${r.totalHabilitados} habilitados, ${r.altas} altas y ${r.bajas} bajas. Respuestas conservadas.${r.discrepanciasResumen?.length ? " Atención: el resumen de nómina no coincide con las inscripciones originales." : ""}`);
+  } catch (error) {
+    mostrarModalMensaje("error", error.message || "No se pudo sincronizar la nómina.");
+  } finally {
+    if (boton) boton.disabled = false;
+  }
+}
+
 async function reiniciarEncuesta() {
   if (
     !state.encuestaActual?.id
@@ -4812,6 +4834,23 @@ function actualizarBotonesEstado() {
 
   const estaAnulada =
     estado === "anulada";
+
+  const guardar = $("btnGuardarCambios");
+  if (guardar) {
+    let sincronizar = $("btnSincronizarNomina");
+    if (!sincronizar) {
+      sincronizar = document.createElement("button");
+      sincronizar.id = "btnSincronizarNomina";
+      sincronizar.type = "button";
+      sincronizar.className = guardar.className;
+      sincronizar.classList.remove("hidden");
+      sincronizar.textContent = "Actualizar nómina";
+      sincronizar.addEventListener("click", sincronizarNominaEncuesta);
+      guardar.insertAdjacentElement("afterend", sincronizar);
+    }
+    sincronizar.hidden = !existeEncuesta || !["programada", "activa", "cerrada"].includes(estado);
+    sincronizar.style.display = sincronizar.hidden ? "none" : "";
+  }
 
   $("btnGuardarBorrador")
     ?.classList.toggle(
@@ -5017,6 +5056,12 @@ function renderSeguimiento() {
 
   $("seguimientoPorcentaje").textContent =
     `${seguimiento.porcentaje || 0}%`;
+  const total = $("seguimientoTotal");
+  if (total) {
+    const historicas = Number(seguimiento.respuestasHistoricas || 0);
+    total.title = historicas ? `${historicas} respuestas históricas de pasajeros ya no habilitados se conservan en Resultados.` : "";
+  }
+
 
   const filtro =
     $("filtroSeguimiento")?.value ||
