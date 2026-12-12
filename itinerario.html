@@ -809,6 +809,36 @@ body.itinerario-page #rt-bulk-dialog{
 .rt-main .btn-aprobar-todo-dia{background:#e3f5ea!important;color:#17673a!important;border:1px solid #9ccbab!important;border-radius:7px;padding:8px 10px!important;cursor:pointer;font-weight:700}
 @media(max-width:560px){#rt-bulk-dialog [data-id="draftCount"]{margin-left:0}#rt-bulk-dialog [data-id="mode"]{min-width:0}#rt-bulk-dialog .rt-matrix tr>th:first-child{min-width:115px;max-width:125px}}
 
+
+/* Línea de tiempo: bloques de jornada — intervalos de 30 minutos */
+#rt-bulk-dialog .rt-tl-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:#506399}
+#rt-bulk-dialog .rt-tl-tools small{font-size:12px}
+#rt-bulk-dialog [data-id="rows"]:has(.rt-timeline){max-height:52vh;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+#rt-bulk-dialog .rt-timeline{width:max-content;min-width:100%;background:#fff;color:#25264a;font-size:12px;isolation:isolate}
+#rt-bulk-dialog .rt-tl-header,#rt-bulk-dialog .rt-tl-row{display:flex;align-items:stretch;width:max-content;min-width:100%}
+#rt-bulk-dialog .rt-tl-header{position:sticky;top:0;z-index:8;background:#e8edf7;border-bottom:1px solid #cbd5e5}
+#rt-bulk-dialog .rt-tl-group{position:sticky;left:0;z-index:5;flex:0 0 190px;width:190px;min-width:190px;padding:10px;background:#f4f6fb;border-right:1px solid #cbd5e5;border-bottom:1px solid #dfe4ee;overflow-wrap:anywhere;line-height:1.35}
+#rt-bulk-dialog .rt-tl-header .rt-tl-group{z-index:9;background:#e8edf7;font-weight:700;display:flex;align-items:center}
+#rt-bulk-dialog .rt-tl-group small{display:block;color:#657188;font-size:10px;margin-top:3px}
+#rt-bulk-dialog .rt-tl-group button{display:block;margin-top:5px!important;white-space:normal;max-width:100%}
+#rt-bulk-dialog .rt-tl-axis{display:flex;flex:none;align-items:stretch;background:#e8edf7}
+#rt-bulk-dialog .rt-tl-tick{flex:0 0 var(--rt-slot);padding:9px 5px;border-right:1px solid #cbd5e5;white-space:nowrap;font-size:11px;font-weight:700}
+#rt-bulk-dialog .rt-tl-track{flex:none;position:relative;border-bottom:1px solid #dfe4ee;background:repeating-linear-gradient(to right,transparent 0,transparent calc(var(--rt-slot) - 1px),#dfe4ee calc(var(--rt-slot) - 1px),#dfe4ee var(--rt-slot));}
+#rt-bulk-dialog .rt-tl-row:nth-of-type(odd) .rt-tl-track{background-color:#f9faff}
+#rt-bulk-dialog .rt-tl-block{position:absolute;height:47px;border-radius:6px;padding:6px 11px 5px 6px;color:#fff;overflow:hidden;cursor:grab;touch-action:none;user-select:none;box-shadow:0 1px 3px #0002;z-index:1;box-sizing:border-box}
+#rt-bulk-dialog .rt-tl-block:focus-visible{outline:2px solid #efbc00;outline-offset:2px;z-index:3}
+#rt-bulk-dialog .rt-tl-block.rt-tl-changed{outline:2px solid #efbc00;outline-offset:0}
+#rt-bulk-dialog .rt-tl-block.rt-tl-conflict{outline:3px solid #dc2626;outline-offset:0}
+#rt-bulk-dialog .rt-tl-block.rt-tl-dragging{cursor:grabbing;opacity:.87;z-index:4}
+#rt-bulk-dialog .rt-tl-name,#rt-bulk-dialog .rt-tl-hours{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px;line-height:1.35}
+#rt-bulk-dialog .rt-tl-name{font-weight:800}
+#rt-bulk-dialog .rt-tl-hours{font-size:10px;font-variant-numeric:tabular-nums;margin-top:3px}
+#rt-bulk-dialog .rt-tl-resize{position:absolute;top:0;right:0;width:10px;height:100%;background:#ffffff40;border-left:1px solid #ffffff70;cursor:ew-resize;touch-action:none}
+#rt-bulk-dialog .rt-tl-exact{display:flex;flex-wrap:wrap;align-items:end;gap:8px;flex:1 1 100%;border:1px solid #dfe4ee;border-radius:8px;background:#f8f9fc;padding:9px}
+#rt-bulk-dialog .rt-tl-exact strong{flex:1 1 100%}
+#rt-bulk-dialog .rt-tl-exact label{flex:1 1 110px}
+@media(max-width:560px){#rt-bulk-dialog .rt-tl-group{flex-basis:125px;width:125px;min-width:125px;padding:6px;font-size:11px}#rt-bulk-dialog [data-id="rows"]:has(.rt-timeline){max-height:48vh}}
+
 </style>
 </head>
 <body class="itinerario-page">
@@ -1203,7 +1233,7 @@ body.itinerario-page #rt-bulk-dialog{
       document.getElementById('encabezado').innerHTML = html;
       await import('./firebase-init.js');
       await import('./script.js');      // Header: usuario, reloj, botones
-      await import('./itinerario.js?v=20261212-3');  // Lógica de esta página
+      await import('./itinerario.js?v=20261212-4');  // Lógica de esta página
     })();
   </script>
 
