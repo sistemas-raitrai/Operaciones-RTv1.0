@@ -2100,7 +2100,7 @@ async function initItinerario() {
   formModal.onsubmit      = async e=>{e.preventDefault();const btn=formModal.querySelector('[type="submit"]');if(btn?.disabled)return;if(btn)btn.disabled=true;try{await onSubmitModal(e);}catch(err){rtToast("No se completó el guardado: "+err.message,true);}finally{if(btn)btn.disabled=false;}};
   rtInstallBulk();
   btnGuardarTpl.onclick   = (e)=>{ stopAll(e); guardarPlantilla(); };
-  btnCargarTpl.onclick    = (e)=>{ stopAll(e); cargarPlantilla(); };
+  btnCargarTpl.onclick    = async (e)=>{stopAll(e);if(btnCargarTpl.disabled)return;btnCargarTpl.disabled=true;try{await cargarPlantilla();}catch(err){rtToast("No se completó la carga: "+err.message,true);}finally{btnCargarTpl.disabled=editMode||revisionMode;}};
 
   if (btnAlertas) {
     btnAlertas.onclick =
@@ -9725,7 +9725,7 @@ async function guardarPlantilla() {
 /** Plantillas: cargar **/
 // —————————————————————————————————
 async function cargarListaPlantillas() {
-  selPlantillas.innerHTML = "";
+  selPlantillas.replaceChildren(new Option("Selecciona una plantilla…",""));
   const snap = await getDocs(collection(db, 'plantillasItinerario'));
   snap.docs.forEach(d => {
     const data = d.data() || {};
@@ -9738,31 +9738,29 @@ async function cargarListaPlantillas() {
 
 async function cargarPlantilla() {
   const tplId = selPlantillas.value;
+  const grupoId = selectNum.value;
+  const modeSelect = document.getElementById("rt-template-mode");
+  const modo = modeSelect?.value || "";
+  if (!grupoId) return alert("Selecciona un grupo.");
+  if (!["agregar","reemplazar"].includes(modo)) return alert("Selecciona explícitamente AGREGAR o REEMPLAZAR.");
   if (!tplId) return alert("Selecciona una plantilla");
 
   const [tplSnap, grpSnap] = await Promise.all([
     getDoc(doc(db, 'plantillasItinerario', tplId)),
-    getDoc(doc(db, 'grupos', selectNum.value))
+    getDoc(doc(db, 'grupos', grupoId))
   ]);
   if (!tplSnap.exists()) return alert("Plantilla no encontrada");
 
   const diasPlantilla = tplSnap.data().dias || {};
   const nombreTpl     = tplSnap.data().nombre || tplId;
-  const grupoId       = selectNum.value;
+  if (!grpSnap.exists()) return alert("Grupo no encontrado.");
+  if (selectNum.value !== grupoId) return alert("Cambió el grupo seleccionado. Vuelve a consultar.");
   const g             = grpSnap.data() || {};
 
   const fechas = Object.keys(g.itinerario || {})
     .sort(sortDiasItinerario);
 
-  const ok = confirm(
-    "¿Seguro que quieres cargar un nuevo itinerario?\n" +
-    "Pulsa [OK] para continuar, [Cancelar] para volver al editor."
-  );
-  if (!ok) return;
-  const reemplazar = confirm(
-    "Pulsa [OK] para REEMPLAZAR todas las actividades,\n" +
-    "[Cancelar] para AGREGAR las de la plantilla al itinerario actual."
-  );
+  const reemplazar = modo === "reemplazar";
 
   // Conteo anterior
   const countBefore = Object.values(g.itinerario||{}).reduce((acc,arr)=>acc+(arr?.length||0),0);
@@ -9806,15 +9804,28 @@ async function cargarPlantilla() {
   // Conteo nuevo
   const countAfter = Object.values(nuevoIt||{}).reduce((acc,arr)=>acc+(arr?.length||0),0);
 
-  await updateDoc(doc(db, 'grupos', grupoId), { itinerario: nuevoIt });
-  await logHist(grupoId, `CARGAR PLANTILLA (${reemplazar ? 'REEMPLAZAR' : 'AGREGAR'})`, {
-    _group: g,
-    anterior: `Actividades: ${countBefore}`,
-    nuevo:    `Actividades: ${countAfter}`,
-    detalle:  `Plantilla: ${nombreTpl}`
+  const nombreGrupo = g.nombreGrupo || grupoId;
+  const detalle = reemplazar
+    ? "REEMPLAZARÁ todas las actividades actuales y sus estados de revisión."
+    : "AGREGARÁ las actividades de la plantilla a las existentes.";
+  if (!confirm(`Grupo: ${g.numeroNegocio || grupoId} · ${nombreGrupo}\nPlantilla: ${nombreTpl}\n\n${detalle}\nActividades: ${countBefore} → ${countAfter}\n\n¿Confirmar carga? Cancelar no guarda ningún cambio.`)) return;
+  if (selectNum.value !== grupoId) return alert("Cambió el grupo seleccionado. Vuelve a consultar.");
+  await runTransaction(db,async tx=>{
+    const ref=doc(db,'grupos',grupoId);
+    const fresh=await tx.get(ref);
+    if(!fresh.exists()||rtFingerprint(fresh.data().itinerario||{})!==rtFingerprint(g.itinerario||{}))throw Error("El itinerario cambió durante la consulta. Vuelve a abrir Plantillas.");
+    await logHist(grupoId,`CARGAR PLANTILLA (${reemplazar?'REEMPLAZAR':'AGREGAR'})`,{
+      _group:g,_tx:tx,anterior:`Actividades: ${countBefore}`,nuevo:`Actividades: ${countAfter}`,detalle:`Plantilla: ${nombreTpl}`
+    });
+    tx.update(ref,{itinerario:nuevoIt});
   });
+  if(modeSelect)modeSelect.value="";
+  selPlantillas.value="";
+  const panel=document.querySelector(".rt-template-panel");
+  if(panel)panel.open=false;
+  rtToast("Plantilla aplicada al grupo "+(g.numeroNegocio||grupoId)+".");
   await updateEstadoRevisionAndBadge(grupoId, nuevoIt);
-  renderItinerario();
+  await renderItinerario();
 }
 
 // —————————————————————————————————
@@ -15082,24 +15093,30 @@ async function rtOpenBulk(){
   if(document.getElementById('rt-bulk-dialog'))return;
   const d=document.createElement('dialog');d.id='rt-bulk-dialog';
   d.style.cssText='width:min(1000px,94vw);max-height:90vh;border:0;border-radius:12px;padding:0;color:#25264a;box-shadow:0 12px 50px #0005';
-  d.innerHTML=`<style>
-  #rt-bulk-dialog *{box-sizing:border-box} #rt-bulk-dialog label{display:block;font-weight:600;margin:4px 0}
-  #rt-bulk-dialog input:not([type=checkbox]),#rt-bulk-dialog select{width:100%;padding:8px;border:1px solid #c7ccd8;border-radius:6px}
-  #rt-bulk-dialog button{padding:8px 13px;border:1px solid #ccd0dd;border-radius:7px;cursor:pointer;background:white;color:#25264a}
-  #rt-bulk-dialog button:disabled{opacity:.5;cursor:default} #rt-bulk-dialog .rt-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
-  #rt-bulk-dialog .rt-line{padding:8px;border-bottom:1px solid #e4e6ef;display:flex;align-items:center;gap:10px}
-  #rt-bulk-dialog .rt-date{background:#edf0fa;padding:8px;margin-top:8px;font-weight:700}
-  #rt-bulk-dialog .rt-primary{background:#25264a;color:white} #rt-bulk-dialog .rt-result{white-space:pre-wrap;overflow-wrap:anywhere}
-  </style><header style="background:#25264a;color:white;padding:16px;display:flex;justify-content:space-between;align-items:center"><strong>Edición masiva de itinerarios</strong><button type="button" data-id="close">Cerrar ×</button></header>
-  <div style="padding:16px;display:grid;gap:12px">
-  <div data-id="status" role="status">Cargando grupos del año operativo…</div>
-  <div class="rt-fields"><label>Destino<select data-id="dest"></select></label><label>Actividad (buscar por nombre)<input data-id="searchAct" placeholder="Filtrar actividad"><select data-id="act"></select></label><label>Fecha<select data-id="date"></select></label><label>Grupo o negocio<input data-id="search" placeholder="Buscar colegio o número"></label></div>
-  <div><button data-id="visible">Seleccionar visibles</button> <button data-id="all">Todos los resultados</button> <button data-id="clear">Limpiar</button> <strong data-id="count"></strong></div>
-  <div data-id="rows" style="max-height:35vh;overflow:auto;border:1px solid #ddd;border-radius:7px"></div>
-  <strong>Modificar únicamente los campos marcados</strong>
-  <div class="rt-fields"><label><input type="checkbox" data-id="cStart"> Hora inicio<input type="time" data-id="start"></label><label><input type="checkbox" data-id="cEnd"> Hora término<input type="time" data-id="end"></label><label><input type="checkbox" data-id="cAct"> Reemplazar actividad<select data-id="replacement"></select></label></div>
-  <small>Se mantienen fechas, pasajeros, notas y otras actividades. Los cambios vuelven a revisión pendiente.</small>
-  <button class="rt-primary" data-id="preview">Revisar cambios</button><div data-id="result" class="rt-result" role="status"></div><button class="rt-primary" data-id="save" disabled>Confirmar y guardar</button></div>`;
+  d.innerHTML=`
+  <div class="rt-bulk-head"><div><strong>Edición masiva de itinerarios</strong><small>Selecciona grupos y revisa los cambios antes de guardarlos</small></div><button type="button" data-id="close">Cerrar ×</button></div>
+  <div class="rt-bulk-body">
+    <div data-id="status" role="status">Cargando grupos del año operativo…</div>
+    <p class="rt-section-title">1. Buscar actividad</p>
+    <div class="rt-fields">
+      <label class="rt-field-control">Destino<select data-id="dest"></select></label>
+      <label class="rt-field-control">Actividad<input data-id="searchAct" placeholder="Filtrar actividad"><select data-id="act"></select></label>
+      <label class="rt-field-control">Fecha<select data-id="date"></select></label>
+      <label class="rt-field-control">Grupo o negocio<input data-id="search" placeholder="Buscar colegio o número"></label>
+    </div>
+    <p class="rt-section-title">2. Seleccionar actividades</p>
+    <div class="rt-selection-tools"><button type="button" data-id="visible">Seleccionar visibles</button><button type="button" data-id="all">Todos los resultados</button><button type="button" data-id="clear">Limpiar</button><strong data-id="count"></strong></div>
+    <div data-id="rows"></div>
+    <p class="rt-section-title">3. Modificar únicamente los campos marcados</p>
+    <div class="rt-fields rt-change-fields">
+      <label class="rt-field-control"><span class="rt-check-title"><input type="checkbox" data-id="cStart"> Hora inicio</span><input type="time" data-id="start"></label>
+      <label class="rt-field-control"><span class="rt-check-title"><input type="checkbox" data-id="cEnd"> Hora término</span><input type="time" data-id="end"></label>
+      <label class="rt-field-control"><span class="rt-check-title"><input type="checkbox" data-id="cAct"> Reemplazar actividad</span><select data-id="replacement"></select></label>
+    </div>
+    <p class="rt-note">Se mantienen fechas, pasajeros, notas y otras actividades. Los cambios vuelven a revisión pendiente.</p>
+    <div data-id="result" class="rt-result" role="status"></div>
+    <div class="rt-bulk-actions"><button type="button" data-id="preview">Revisar cambios</button><button type="button" data-id="save" disabled>Confirmar y guardar</button></div>
+  </div>`;
   document.body.append(d);d.showModal();
   const q=id=>d.querySelector('[data-id="'+id+'"]');
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
