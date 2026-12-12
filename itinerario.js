@@ -92,8 +92,8 @@ async function getGruposAnoOperativo() {
 
   [...snapNumero.docs, ...snapTexto.docs].forEach(d => {
     gruposMap.set(d.id, {
-      id: d.id,
-      ...d.data()
+      ...d.data(),
+      id: d.id
     });
   });
 
@@ -814,7 +814,8 @@ async function resolverAlertasRevision(
 async function registrarCorreccionAlertaRevision(
   grupoId,
   filtro,
-  cambios = []
+  cambios = [],
+  rtStrict = false
 ) {
   try {
     if (
@@ -1026,6 +1027,7 @@ async function registrarCorreccionAlertaRevision(
     return 1;
 
   } catch (e) {
+    if (rtStrict) throw e;
     console.warn(
       'No se pudo registrar la corrección de la alerta:',
       e
@@ -2008,6 +2010,8 @@ async function logHist(grupoId, accion, extra = {}) {
 
     // Helpers internos: no se guardan como datos.
     delete payload._group;
+    delete payload._tx;
+    if (extra._tx) { extra._tx.set(doc(collection(db,'historial')),payload); return; }
 
     await addDoc(
       collection(db, 'historial'),
@@ -2015,6 +2019,7 @@ async function logHist(grupoId, accion, extra = {}) {
     );
 
   } catch (e) {
+    if(extra._tx) throw e;
     console.warn(
       'Historial no registrado:',
       e
@@ -2090,9 +2095,10 @@ async function initItinerario() {
     };
   
   // 2.4) Quick-Add, Modal, Plantillas, Alertas
-  qaAddBtn.onclick        = (e)=>{ stopAll(e); quickAddActivity(); };
+  qaAddBtn.onclick        = async (e)=>{ stopAll(e); if(qaAddBtn.disabled)return; qaAddBtn.disabled=true; try{await quickAddActivity();}catch(err){rtToast("No se completó el guardado: "+err.message,true);}finally{qaAddBtn.disabled=false;} };
   btnCancel.onclick       = (e)=>{ stopAll(e); closeModal(); };
-  formModal.onsubmit      = onSubmitModal;
+  formModal.onsubmit      = async e=>{e.preventDefault();const btn=formModal.querySelector('[type="submit"]');if(btn?.disabled)return;if(btn)btn.disabled=true;try{await onSubmitModal(e);}catch(err){rtToast("No se completó el guardado: "+err.message,true);}finally{if(btn)btn.disabled=false;}};
+  rtInstallBulk();
   btnGuardarTpl.onclick   = (e)=>{ stopAll(e); guardarPlantilla(); };
   btnCargarTpl.onclick    = (e)=>{ stopAll(e); cargarPlantilla(); };
 
@@ -5536,8 +5542,9 @@ async function buildHotelDayMapForGroup(grupoId) {
   return dayMap;
 }
 
-async function renderItinerario() {
-  contItinerario.innerHTML = "";
+async function renderItinerario(rtDates = null) {
+  const rtPartial = Array.isArray(rtDates) && rtDates.length > 0;
+  if (!rtPartial) contItinerario.innerHTML = "";
 
   const grupoId =
     selectNum.value;
@@ -5570,7 +5577,7 @@ async function renderItinerario() {
   // =================================================
   // AUTOCOMPLETE
   // =================================================
-  await prepararCampoActividad(
+  if (!rtPartial) await prepararCampoActividad(
     "qa-actividad",
     g.destino,
     g
@@ -5579,13 +5586,13 @@ async function renderItinerario() {
   // =================================================
   // INICIALIZAR ITINERARIO
   // =================================================
-  if (
+  if (!rtPartial && (
     !g.itinerario ||
     Object.keys(
       g.itinerario ||
       {}
     ).length === 0
-  ) {
+  )) {
     let rango =
       getDateRange(
         g.fechaInicio,
@@ -5621,7 +5628,7 @@ async function renderItinerario() {
       init;
   }
 
-  g.itinerario =
+  if (!rtPartial) g.itinerario =
     await convertirDiasRelativosAFechasSiCorresponde(
       grupoId,
       g
@@ -5638,7 +5645,7 @@ async function renderItinerario() {
     );
 
   const syncRes =
-    await syncItinerarioServicios(
+    rtPartial ? {it:g.itinerario||{}} : await syncItinerarioServicios(
       grupoId,
       g,
       svcMaps
@@ -5682,6 +5689,7 @@ async function renderItinerario() {
       grupoId
     );
 
+  if (selectNum.value !== grupoId) return;
   const lastFecha =
     fechas[
       fechas.length - 1
@@ -5701,6 +5709,7 @@ async function renderItinerario() {
       })
     );
 
+  if (!rtPartial) {
   if (choicesDias) {
     choicesDias.clearChoices();
 
@@ -5739,6 +5748,8 @@ async function renderItinerario() {
         </option>`
     ).join('');
 
+  }
+
   // =================================================
   // HELPER BOTÓN EDICIÓN
   // =================================================
@@ -5772,6 +5783,7 @@ async function renderItinerario() {
   // =================================================
   fechas.forEach(
     (fecha, idxDia) => {
+      if (rtPartial && !rtDates.includes(fecha)) return;
 
       const sec =
         document.createElement(
@@ -6172,9 +6184,10 @@ async function renderItinerario() {
         );
       }
 
-      contItinerario.appendChild(
-        sec
-      );
+      if (rtPartial) {
+        const old = [...contItinerario.querySelectorAll('.dia-seccion')].find(el=>el.dataset.fecha===fecha);
+        if (old) old.replaceWith(sec); else contItinerario.appendChild(sec);
+      } else contItinerario.appendChild(sec);
 
       // =================================================
       // AÑADIR ACTIVIDAD
@@ -6354,6 +6367,7 @@ async function renderItinerario() {
 
             li.className =
               "activity-card";
+            li.dataset.rtIdx=String(originalIdx);
 
             li.innerHTML = `
               <h4>
@@ -6559,7 +6573,7 @@ async function renderItinerario() {
                     `Se eliminó una actividad del día ${fecha}.`
                   );
 
-                  await renderItinerario();
+                  await rtRefreshDays([fecha], "Actividad eliminada: "+(beforeObj?.actividad||""));
                 };
 
               const btnSwapAct =
@@ -6760,7 +6774,8 @@ async function quickAddActivity() {
   const newSnap = await getDoc(doc(db,'grupos',grupoId));
   await updateEstadoRevisionAndBadge(grupoId, newSnap.data().itinerario || {});
   qaAct.value = "";
-  renderItinerario();
+  await marcarGrupoPendientePorCambio(grupoId,"Se añadieron actividades.");
+  await rtRefreshDays(selIdx.map(i=>fechas[i]), "Actividad añadida: "+textUpper+" · "+selIdx.length+" día(s)");
 }
 
 // —————————————————————————————————
@@ -6889,6 +6904,7 @@ async function applyNotasTicketMode(destino, actividad, servicioId, notasCrudas)
 // —————————————————————————————————
 async function openModal(data, isEdit) {
   editData = isEdit ? data : null;
+  fldFecha.disabled = !!isEdit;
   document.getElementById("modal-title").textContent = isEdit ? "Editar actividad" : "Nueva actividad";
 
   const snapG = await getDoc(doc(db,"grupos",selectNum.value));
@@ -6953,6 +6969,8 @@ function closeModal() {
 async function onSubmitModal(evt) {
   evt.preventDefault();
 
+  const rtHistJobs=[];
+  const rtAfterJobs=[];
   const grupoId =
     selectNum.value;
 
@@ -7129,7 +7147,7 @@ async function onSubmitModal(evt) {
       sv
         ? sv.id
         : (
-            editData?.servicioId ||
+            (K(typedUpper)===K(editData?.actividad) ? editData?.servicioId : null) ||
             null
           ),
 
@@ -7137,7 +7155,7 @@ async function onSubmitModal(evt) {
       sv
         ? sv.nombre
         : (
-            editData?.servicioNombre ||
+            (K(typedUpper)===K(editData?.actividad) ? editData?.servicioNombre : null) ||
             null
           ),
 
@@ -7145,7 +7163,7 @@ async function onSubmitModal(evt) {
       sv
         ? sv.destino
         : (
-            editData?.servicioDestino ||
+            (K(typedUpper)===K(editData?.actividad) ? editData?.servicioDestino : null) ||
             null
           )
   };
@@ -7196,7 +7214,15 @@ async function onSubmitModal(evt) {
         .toString()
         .trim();
   
+    const {fecha:rtOldDate,idx:rtOldIdx,...rtOriginal}=editData;
+    if (rtOldDate!==fecha || rtFingerprint(rtOriginal)!==rtFingerprint(beforeObj)) {
+      return alert("La actividad cambió desde que la abriste. Cierra y vuelve a consultar.");
+    }
+    if (!Object.entries(payloadBase).some(([k,v])=> (beforeObj[k]??null)!==(v??null))) {
+      closeModal(); rtToast("Sin cambios que guardar."); return;
+    }
     const afterObj = {
+      ...beforeObj,
       ...payloadBase,
   
       revision:
@@ -7244,8 +7270,7 @@ async function onSubmitModal(evt) {
     // HISTORIAL
     // ==================================================
   
-    await logHist(
-      grupoId,
+    rtHistJobs.push([
       'MODIFICAR ACTIVIDAD',
       {
         _group:
@@ -7303,7 +7328,7 @@ async function onSubmitModal(evt) {
         path:
           `itinerario.${fecha}[${editData.idx}]`
       }
-    );
+    ]);
   
     // ==================================================
     // REGISTRAR CORRECCIÓN EN LA ALERTA
@@ -7321,7 +7346,7 @@ async function onSubmitModal(evt) {
     if (
       cambiosCorreccion.length
     ) {
-      await registrarCorreccionAlertaRevision(
+      rtAfterJobs.push(()=>registrarCorreccionAlertaRevision(
         grupoId,
         {
           tipo:
@@ -7339,8 +7364,8 @@ async function onSubmitModal(evt) {
             afterObj.actividad ||
             ''
         },
-        cambiosCorreccion
-      );
+        cambiosCorreccion,true
+      ));
     }
   
     // ==================================================
@@ -7356,10 +7381,10 @@ async function onSubmitModal(evt) {
     // 🟠 CORREGIDO · PENDIENTE DE OK
     // ==================================================
   
-    await marcarGrupoPendientePorCambio(
+    rtAfterJobs.push(()=>marcarGrupoPendientePorCambio(
       grupoId,
       `Se modificó la actividad "${afterObj.actividad || ''}".`
-    );
+    ));
   // ==================================================
   // CREAR ACTIVIDAD
   // ==================================================
@@ -7379,8 +7404,7 @@ async function onSubmitModal(evt) {
       afterObj
     );
 
-    await logHist(
-      grupoId,
+    rtHistJobs.push([
       'CREAR ACTIVIDAD',
       {
         _group:
@@ -7423,48 +7447,37 @@ async function onSubmitModal(evt) {
         path:
           `itinerario.${fecha}[${newIdx}]`
       }
-    );
+    ]);
 
     // Crear contenido nuevo también obliga
     // a revisar nuevamente el grupo.
-    await marcarGrupoPendientePorCambio(
+    rtAfterJobs.push(()=>marcarGrupoPendientePorCambio(
       grupoId,
       `Se agregó la actividad "${afterObj.actividad || ''}".`
-    );
+    ));
   }
 
   // ==================================================
   // GUARDAR
   // ==================================================
 
-  await updateDoc(
-    doc(
-      db,
-      'grupos',
-      grupoId
-    ),
-    {
-      adultos:
-        a,
-
-      estudiantes:
-        e,
-
-      cantidadgrupo:
-        pax,
-
-      [`itinerario.${fecha}`]:
-        arr
-    }
-  );
+  await runTransaction(db,async tx=>{
+    const ref=doc(db,'grupos',grupoId);
+    const fresh=await tx.get(ref);
+    if(!fresh.exists()||rtFingerprint(fresh.data().itinerario?.[fecha]||[])!==rtFingerprint(g.itinerario?.[fecha]||[])) throw Error("El día fue modificado por otro usuario. Cierra y vuelve a consultar.");
+    for(const [action,extra] of rtHistJobs) await logHist(grupoId,action,{...extra,_tx:tx});
+    tx.update(ref,{[`itinerario.${fecha}`]:arr});
+  });
+  for(const job of rtAfterJobs)try{await job();}catch(err){rtToast("Actividad guardada; revisar estado/alerta: "+err.message,true);}
 
   await updateEstadoRevisionAndBadge(
     grupoId
   );
 
+  const rtSavedIdx=editData?editData.idx:arr.length-1;
+  const rtMessage=(editData?"Actividad actualizada: ":"Actividad añadida: ")+payloadBase.actividad+" · "+payloadBase.horaInicio+" – "+payloadBase.horaFin;
   closeModal();
-
-  await renderItinerario();
+  await rtRefreshDays([fecha],rtMessage,[[fecha,rtSavedIdx]]);
 }
 // —————————————————————————————————
 // Cierra alertas abiertas de una actividad.
@@ -9886,8 +9899,9 @@ async function handleSwapClick(type, info) {
   }
   
   await updateEstadoRevisionAndBadge(grupoId, it);
+  const affected = [swapOrigin.info,info].map(x=>typeof x==="string"?x:x.fecha);
   resetSwap();
-  renderItinerario();
+  await rtRefreshDays(affected,"Intercambio guardado.");
 }
 
 function resetSwap() {
@@ -14977,3 +14991,220 @@ window.diagnosticarRechazosAnteriores =
       errores
     };
   };
+
+// ===== EDICIÓN MASIVA RT — sin alterar fechas ni estructura del itinerario =====
+function rtToast(message, error = false) {
+  let host = document.getElementById('rt-save-notices');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'rt-save-notices';
+    host.setAttribute('aria-live','polite');
+    host.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:100000;max-width:min(420px,90vw);display:grid;gap:8px';
+    document.body.append(host);
+  }
+  const item = document.createElement('div');
+  item.style.cssText = 'background:white;color:#25264a;border:1px solid #ddd;border-left:5px solid '+(error?'#b45309':'#16803d')+';padding:12px;border-radius:8px;box-shadow:0 3px 15px #0002';
+  item.textContent = message+' ';
+  const close = document.createElement('button');
+  close.type='button'; close.textContent='Cerrar'; close.onclick=()=>item.remove();
+  item.append(close); host.append(item);
+  if (!error) setTimeout(()=>item.remove(),6500);
+}
+function rtFingerprint(value) {
+  return JSON.stringify(value, (_k,v) => v && typeof v==='object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])) : v);
+}
+function rtServiceKey(a) {
+  return a.servicioId ? JSON.stringify([K(a.servicioDestino),String(a.servicioId)]) : 'nombre:'+K(a.actividad);
+}
+function rtHistory(tx, g, fecha, idx, before, after, batchId) {
+  tx.set(doc(collection(db,'historial')), {
+    grupoId:g.id, numeroNegocio:g.numeroNegocio||g.id, nombreGrupo:g.nombreGrupo||'',
+    anoViaje:g.anoViaje??'', categoria:'ITINERARIO', accion:'MODIFICAR ACTIVIDAD',
+    fecha, fechaActividad:fecha, idx, actividad:after.actividad||'',
+    anterior:before.actividad||'', nuevo:after.actividad||'',
+    antesObj:before, despuesObj:after, estadoAnterior:before.revision||'pendiente',
+    estadoNuevo:'pendiente', usuario:auth.currentUser?.email||'', timestamp:new Date(),
+    origen:'EDICION_MASIVA', operacionMasivaId:batchId,
+    cambiosCorreccion:obtenerCambiosCorreccionActividad(before,after),
+    esCorreccionRevision:before.revision==='rechazado'||!!before.revisionMotivoOriginal,
+    path:'itinerario.'+fecha+'['+idx+']'
+  });
+}
+function rtOverlap(a,b) {
+  const mins=s=>/^([01]\d|2[0-3]):[0-5]\d$/.test(s||'')?Number(s.slice(0,2))*60+Number(s.slice(3)):NaN;
+  const segments=x=>{const s=mins(x.horaInicio),e=mins(x.horaFin);return !Number.isFinite(s+e)||s===e?[]:e>s?[[s,e]]:[[s,1440],[0,e]];};
+  return segments(a).some(x=>segments(b).some(y=>x[0]<y[1]&&y[0]<x[1]));
+}
+async function rtBulkCommit(rows,batchId) {
+  const gid=rows[0].g.id, ref=doc(db,'grupos',gid);
+  await runTransaction(db,async tx=>{
+    const snap=await tx.get(ref);
+    if(!snap.exists()) throw Error('Grupo no disponible.');
+    const g={...snap.data(),id:gid}, patch={};
+    if(K(g.destino)!==K(rows[0].g.destino)||getAnoTarifaGrupo(g)!==getAnoTarifaGrupo(rows[0].g)) throw Error('Cambió el destino o año del grupo.');
+    for(const r of rows){
+      const current=g.itinerario?.[r.fecha];
+      if(!current||rtFingerprint(current)!==r.dayFingerprint) throw Error('El itinerario cambió desde la consulta. Vuelve a buscar.');
+      const arr=patch['itinerario.'+r.fecha] ||= current.slice();
+      const before=current[r.idx];
+      const motivo=before.revisionMotivoOriginal||before.revisionObservacion||before.rechazoMotivo||'';
+      const after={...before,...r.patch,revision:'pendiente',revisionObservacion:motivo,revisionMotivoOriginal:motivo,rechazoMotivo:motivo,revisionUsuario:auth.currentUser?.email||'',revisionTimestamp:new Date()};
+      arr[r.idx]=after;
+      rtHistory(tx,g,r.fecha,r.idx,before,after,batchId);
+    }
+    const rev=getRevisionGrupo(g);
+    if(rev.estado!=='pendiente'){
+      patch.revisionGrupo={estado:'pendiente',observacion:'Edición masiva de itinerario.',usuario:auth.currentUser?.email||'',timestamp:new Date()};
+      patch.estadoRevisionItinerario='PENDIENTE';
+      tx.set(doc(collection(db,'historial')),{grupoId:gid,numeroNegocio:g.numeroNegocio||gid,nombreGrupo:g.nombreGrupo||'',anoViaje:g.anoViaje??'',categoria:'REVISION',accion:'GRUPO VUELVE A PENDIENTE',tipoRevision:'grupo',anterior:rev.estado,nuevo:'pendiente',estadoAnterior:rev.estado,estadoNuevo:'pendiente',motivo:patch.revisionGrupo.observacion,usuario:auth.currentUser?.email||'',timestamp:new Date(),operacionMasivaId:batchId});
+    }
+    tx.update(ref,patch);
+  });
+  STATS_SIGS_CACHE.delete(gid);
+  const warnings=[];
+  for(const r of rows){
+    try{await registrarCorreccionAlertaRevision(gid,{tipo:'actividad',fecha:r.fecha,idx:r.idx,actividad:r.a.actividad},obtenerCambiosCorreccionActividad(r.a,{...r.a,...r.patch}),true);}
+    catch(e){warnings.push('Alerta '+r.fecha+' · '+r.a.actividad+': '+e.message);}
+  }
+  return warnings;
+}
+function rtInstallBulk(){
+  if(document.getElementById('rt-bulk-trigger'))return;
+  const trigger=document.createElement('button');
+  trigger.type='button';trigger.id='rt-bulk-trigger';trigger.textContent='☷ Edición masiva';
+  trigger.style.cssText='background:#efbc00;color:#25264a;border:0;border-radius:7px;padding:10px 15px;font-weight:700;cursor:pointer;margin:6px';
+  (document.getElementById('btnToggleEdit')||btnHistorial).insertAdjacentElement('afterend',trigger);
+  trigger.onclick=()=>rtOpenBulk().catch(e=>rtToast('No se pudo abrir: '+e.message,true));
+}
+async function rtOpenBulk(){
+  if(revisionMode){rtToast('Sal del modo revisión antes de editar masivamente.',true);return;}
+  if(document.getElementById('rt-bulk-dialog'))return;
+  const d=document.createElement('dialog');d.id='rt-bulk-dialog';
+  d.style.cssText='width:min(1000px,94vw);max-height:90vh;border:0;border-radius:12px;padding:0;color:#25264a;box-shadow:0 12px 50px #0005';
+  d.innerHTML=`<style>
+  #rt-bulk-dialog *{box-sizing:border-box} #rt-bulk-dialog label{display:block;font-weight:600;margin:4px 0}
+  #rt-bulk-dialog input:not([type=checkbox]),#rt-bulk-dialog select{width:100%;padding:8px;border:1px solid #c7ccd8;border-radius:6px}
+  #rt-bulk-dialog button{padding:8px 13px;border:1px solid #ccd0dd;border-radius:7px;cursor:pointer;background:white;color:#25264a}
+  #rt-bulk-dialog button:disabled{opacity:.5;cursor:default} #rt-bulk-dialog .rt-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+  #rt-bulk-dialog .rt-line{padding:8px;border-bottom:1px solid #e4e6ef;display:flex;align-items:center;gap:10px}
+  #rt-bulk-dialog .rt-date{background:#edf0fa;padding:8px;margin-top:8px;font-weight:700}
+  #rt-bulk-dialog .rt-primary{background:#25264a;color:white} #rt-bulk-dialog .rt-result{white-space:pre-wrap;overflow-wrap:anywhere}
+  </style><header style="background:#25264a;color:white;padding:16px;display:flex;justify-content:space-between;align-items:center"><strong>Edición masiva de itinerarios</strong><button type="button" data-id="close">Cerrar ×</button></header>
+  <div style="padding:16px;display:grid;gap:12px">
+  <div data-id="status" role="status">Cargando grupos del año operativo…</div>
+  <div class="rt-fields"><label>Destino<select data-id="dest"></select></label><label>Actividad (buscar por nombre)<input data-id="searchAct" placeholder="Filtrar actividad"><select data-id="act"></select></label><label>Fecha<select data-id="date"></select></label><label>Grupo o negocio<input data-id="search" placeholder="Buscar colegio o número"></label></div>
+  <div><button data-id="visible">Seleccionar visibles</button> <button data-id="all">Todos los resultados</button> <button data-id="clear">Limpiar</button> <strong data-id="count"></strong></div>
+  <div data-id="rows" style="max-height:35vh;overflow:auto;border:1px solid #ddd;border-radius:7px"></div>
+  <strong>Modificar únicamente los campos marcados</strong>
+  <div class="rt-fields"><label><input type="checkbox" data-id="cStart"> Hora inicio<input type="time" data-id="start"></label><label><input type="checkbox" data-id="cEnd"> Hora término<input type="time" data-id="end"></label><label><input type="checkbox" data-id="cAct"> Reemplazar actividad<select data-id="replacement"></select></label></div>
+  <small>Se mantienen fechas, pasajeros, notas y otras actividades. Los cambios vuelven a revisión pendiente.</small>
+  <button class="rt-primary" data-id="preview">Revisar cambios</button><div data-id="result" class="rt-result" role="status"></div><button class="rt-primary" data-id="save" disabled>Confirmar y guardar</button></div>`;
+  document.body.append(d);d.showModal();
+  const q=id=>d.querySelector('[data-id="'+id+'"]');
+  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  let busy=false,groups=[],rows=[],selected=new Set(),plans=[],services=[],generation=0;
+  const setOptions=(el,options)=>{el.replaceChildren(...options.map(([v,t])=>new Option(t,v)));};
+  const invalidate=()=>{plans=[];q('save').disabled=true;q('result').textContent='';};
+  const close=()=>{if(!busy){d.close();d.remove();}};
+  q('close').onclick=close;d.addEventListener('cancel',e=>{e.preventDefault();close();});
+  function matches(){return rows.filter(r=>r.key===q('act').value);}
+  function visible(){return matches().filter(r=>(!q('date').value||r.fecha===q('date').value)&&K(r.g.nombreGrupo+' '+r.g.numeroNegocio).includes(K(q('search').value)));}
+  function draw(){
+    const list=visible(),dates=[...new Set(list.map(r=>r.fecha))].sort(sortDiasItinerario);
+    q('rows').innerHTML=dates.map(f=>{const rs=list.filter(r=>r.fecha===f);return '<div class="rt-date"><label><input type="checkbox" data-date="'+esc(f)+'" '+(rs.every(r=>selected.has(r.id))?'checked':'')+'> '+esc(formatDiaItinerario(f))+' · '+rs.length+' actividades</label></div>'+rs.map(r=>'<label class="rt-line"><input type="checkbox" data-row="'+r.id+'" '+(selected.has(r.id)?'checked':'')+'><span style="flex:1">'+esc(r.g.numeroNegocio)+' · '+esc(r.g.nombreGrupo)+'<br><small>'+esc(r.a.actividad)+' · '+esc(r.a.pasajeros??r.g.cantidadgrupo??'—')+' pax</small></span><span>'+esc(r.a.horaInicio)+' – '+esc(r.a.horaFin)+'</span></label>').join('');}).join('')||'Sin coincidencias.';
+    q('count').textContent=selected.size+' seleccionadas / '+matches().length+' actividades';
+    q('rows').querySelectorAll('[data-row]').forEach(el=>el.onchange=()=>{el.checked?selected.add(Number(el.dataset.row)):selected.delete(Number(el.dataset.row));invalidate();draw();});
+    q('rows').querySelectorAll('[data-date]').forEach(el=>el.onchange=()=>{list.filter(r=>r.fecha===el.dataset.date).forEach(r=>el.checked?selected.add(r.id):selected.delete(r.id));invalidate();draw();});
+  }
+  function chooseActivity(){
+    selected.clear();invalidate();
+    setOptions(q('date'),[['','Todas las fechas'],...[...new Set(matches().map(r=>r.fecha))].sort(sortDiasItinerario).map(f=>[f,formatDiaItinerario(f)])]);
+    draw();
+  }
+  function actOptions(){
+    const map=new Map();rows.forEach(r=>map.set(r.key,r.a.actividad+(r.a.servicioDestino?' · '+r.a.servicioDestino:'')));
+    const old=q('act').value;
+    setOptions(q('act'),[['','Selecciona actividad'],...[...map].filter(([,n])=>K(n).includes(K(q('searchAct').value))).sort((a,b)=>a[1].localeCompare(b[1],'es'))]);
+    if([...q('act').options].some(o=>o.value===old))q('act').value=old;
+    chooseActivity();
+  }
+  async function destination(){
+    const gen=++generation;selected.clear();invalidate();rows=[];services=[];
+    const gs=groups.filter(g=>K(g.destino)===q('dest').value);
+    for(const g of gs)for(const [fecha,arr] of Object.entries(g.itinerario||{}))if(isFechaReal(fecha)&&Array.isArray(arr))arr.forEach((a,idx)=>{if(a?.actividad)rows.push({id:rows.length,g,fecha,idx,a,key:rtServiceKey(a),dayFingerprint:rtFingerprint(arr)});});
+    const linked=new Map();
+    for(const r of rows)if(r.a.servicioId){const name=K(r.a.actividad);if(!linked.has(name))linked.set(name,new Set());linked.get(name).add(r.key);}
+    for(const r of rows)if(!r.a.servicioId&&linked.get(K(r.a.actividad))?.size===1)r.key=[...linked.get(K(r.a.actividad))][0];
+    q('searchAct').value='';actOptions();q('status').textContent='Año operativo '+getAnoViajeOperativoActual()+' · '+gs.length+' grupos del destino · solo actividades con fecha real';
+    setOptions(q('replacement'),[['','Cargando servicios…']]);
+    if(!gs.length)return;
+    const maps=await getServiciosMaps(gs[0].destino,gs[0]);if(gen!==generation||!d.isConnected)return;
+    services=maps.packs;setOptions(q('replacement'),[['','Selecciona servicio'],...services.map((a,i)=>[String(i),a.nombre+' · '+a.destino])]);
+  }
+  q('dest').onchange=()=>destination().catch(e=>rtToast(e.message,true));q('searchAct').oninput=actOptions;q('act').onchange=chooseActivity;
+  q('date').onchange=()=>{invalidate();draw();};q('search').oninput=()=>{invalidate();draw();};
+  q('visible').onclick=()=>{visible().forEach(r=>selected.add(r.id));invalidate();draw();};
+  q('all').onclick=()=>{matches().forEach(r=>selected.add(r.id));invalidate();draw();};
+  q('clear').onclick=()=>{selected.clear();invalidate();draw();};
+  for(const id of ['cStart','cEnd','cAct','start','end','replacement'])q(id).onchange=invalidate;
+  q('preview').onclick=async()=>{
+    if(busy)return;invalidate();
+    try{
+      const list=matches().filter(r=>selected.has(r.id));
+      if(!list.length)throw Error('Selecciona actividades.');
+      if(!['cStart','cEnd','cAct'].some(id=>q(id).checked))throw Error('Marca al menos un campo.');
+      if(q('cStart').checked&&!q('start').value||q('cEnd').checked&&!q('end').value)throw Error('Completa las horas marcadas.');
+      const sv=q('cAct').checked?services[Number(q('replacement').value)]:null;
+      if(q('cAct').checked&&(!q('replacement').value||!sv))throw Error('Selecciona un servicio válido.');
+      const draft=list.map(r=>{const patch={};if(q('cStart').checked)patch.horaInicio=q('start').value;if(q('cEnd').checked)patch.horaFin=q('end').value;if(sv)Object.assign(patch,{actividad:sv.nombre,servicioId:sv.id,servicioNombre:sv.nombre,servicioDestino:sv.destino});return {...r,patch};}).filter(r=>Object.entries(r.patch).some(([k,v])=>r.a[k]!==v));
+      if(!draft.length)throw Error('No hay cambios distintos de los actuales.');
+      if(sv&&draft.some(r=>getAnoTarifaGrupo(r.g)!==sv.anoTarifa))throw Error('El catálogo de servicio no corresponde al año de todos los grupos.');
+      plans=draft;
+      q('result').textContent=plans.map(r=>{const next={...r.a,...r.patch};const overlaps=(r.g.itinerario[r.fecha]||[]).map((a,i)=>({...a,...(plans.find(p=>p.g.id===r.g.id&&p.fecha===r.fecha&&p.idx===i)?.patch||{})})).filter((a,i)=>i!==r.idx&&rtOverlap(next,a));return r.g.numeroNegocio+' · '+r.g.nombreGrupo+' · '+r.fecha+'\n'+r.a.actividad+' '+r.a.horaInicio+'–'+r.a.horaFin+' → '+next.actividad+' '+next.horaInicio+'–'+next.horaFin+(overlaps.length?' ⚠ Posible superposición: '+overlaps.map(a=>a.actividad).join(', '):'');}).join('\n\n');
+      q('save').disabled=false;
+    }catch(e){q('result').textContent=e.message;}
+  };
+  q('save').onclick=async()=>{
+    if(busy||!plans.length||!confirm('¿Guardar '+plans.length+' modificaciones? Revisa las advertencias antes de continuar.'))return;
+    busy=true;const pending=plans.slice();const controls=[...d.querySelectorAll('button,input,select')];controls.forEach(el=>el.disabled=true);
+    const batchId=crypto.randomUUID(),byGroup=new Map(),ok=[],errors=[],warnings=[];
+    pending.forEach(r=>{if(!byGroup.has(r.g.id))byGroup.set(r.g.id,[]);byGroup.get(r.g.id).push(r);});
+    for(const rs of byGroup.values()){
+      q('status').textContent='Guardando '+rs[0].g.numeroNegocio+'…';
+      try{const w=await rtBulkCommit(rs,batchId);ok.push(...rs);warnings.push(...w.map(msg=>rs[0].g.numeroNegocio+' · '+msg));}catch(e){errors.push(...rs.map(r=>({r,msg:e.message}))); }
+    }
+    const affected=ok.filter(r=>r.g.id===selectNum.value);
+    if(affected.length)await rtRefreshDays(affected.map(r=>r.fecha),'',affected.map(r=>[r.fecha,r.idx]));
+    q('status').textContent='Operación finalizada: '+ok.length+' actividades guardadas; '+errors.length+' sin guardar.';
+    q('result').textContent=[...ok.map(r=>'✓ '+r.g.numeroNegocio+' · '+r.fecha+' · '+r.a.actividad),...errors.map(({r,msg})=>'⚠ '+r.g.numeroNegocio+' · '+r.fecha+' · '+msg),...warnings.map(w=>'⚠ Guardado, revisar alerta: '+w)].join('\n');
+    rtToast(q('status').textContent+(warnings.length?' · '+warnings.length+' alertas por revisar.':''),!!(errors.length||warnings.length));
+    plans=[];busy=false;controls.forEach(el=>el.disabled=false);q('save').disabled=true;
+    // No permitir repetir una operación ya aplicada sobre resultados desactualizados.
+    q('preview').disabled=true;q('visible').disabled=true;q('all').disabled=true;
+    q('dest').disabled=true;q('act').disabled=true;q('searchAct').disabled=true;
+    q('close').textContent='Cerrar / volver a consultar';
+  };
+  try{groups=await getGruposAnoOperativo();if(!d.isConnected)return;
+    const dests=new Map(groups.filter(g=>g.destino).map(g=>[K(g.destino),g.destino]));
+    setOptions(q('dest'),[['','Selecciona destino'],...[...dests].sort((a,b)=>a[1].localeCompare(b[1],'es'))]);
+    q('dest').value=K(groups.find(g=>g.id===selectNum.value)?.destino);
+    await destination();
+  }catch(e){q('status').textContent='No se pudo consultar: '+e.message;}
+}
+
+async function rtRefreshDays(dates,message='',highlights=[]){
+  const x=window.scrollX,y=window.scrollY;
+  try{
+    resetSwap();
+    STATS_SIGS_CACHE.delete(selectNum.value);
+    await renderItinerario([...new Set(dates.filter(Boolean))]);
+    window.scrollTo(x,y);
+    for(const [date,idx] of highlights){
+      const sec=[...contItinerario.querySelectorAll('.dia-seccion')].find(el=>el.dataset.fecha===date);
+      const el=sec?.querySelector('[data-rt-idx="'+idx+'"]');
+      if(el){el.style.outline='2px solid #16a34a';el.style.backgroundColor='#eaf6ed';setTimeout(()=>{el.style.outline='';el.style.backgroundColor='';},5000);}
+    }
+    if(message)rtToast(message);
+  }catch(e){rtToast("Guardado realizado; no se pudo actualizar la vista: "+e.message,true);}
+}
