@@ -525,146 +525,194 @@
       cursor:not-allowed;
     }
 
+
+/* ===== RT | Diagrama visual del editor (local, no modifica otros módulos) ===== */
+body.itinerario-page {
+  --rt-navy:#25264a; --rt-blue:#506399; --rt-gold:#efbc00;
+  --rt-ink:#253047; --rt-muted:#657188; --rt-border:#dfe4ee;
+  background:#f3f5fa; color:var(--rt-ink);
+  font-family:Arial,Helvetica,sans-serif;
+}
+.itinerario-page #encabezado{min-height:54px;}
+.itinerario-page .main.rt-main{
+  width:100%!important; max-width:none!important; min-width:0; box-sizing:border-box;
+  padding:18px clamp(12px,1.6vw,28px) 32px!important;
+  margin:0 auto!important; display:block!important;
+}
+.rt-main *, #rt-bulk-dialog *{box-sizing:border-box;}
+.rt-workspace{
+  display:grid; gap:10px; border:1px solid var(--rt-border); border-radius:12px;
+  background:white; padding:15px; box-shadow:0 2px 8px #25264a08;
+}
+.rt-heading{display:grid;grid-template-columns:minmax(220px,1fr) minmax(250px,1.45fr) minmax(135px,.45fr);gap:16px;align-items:center}
+.rt-kicker{font-size:10px;font-weight:800;letter-spacing:1.4px;color:var(--rt-blue);text-transform:uppercase;margin-bottom:5px}
+.rt-heading h2{font-size:clamp(17px,1.3vw,23px);line-height:1.2;margin:0;color:var(--rt-navy);overflow-wrap:anywhere}
+.rt-field{min-width:0;display:grid;gap:5px;align-content:end}
+.rt-field label,.rt-field-label{margin:0;font-size:11px;font-weight:700;color:var(--rt-muted);line-height:1.2}
+.rt-main .rt-field select,.rt-main .rt-field .choices{width:100%!important;min-width:0;margin:0!important}
+.rt-main .rt-field select,.rt-main .rt-field .choices__inner{
+  border:1px solid var(--rt-border);background:#f8f9fc;border-radius:7px;min-height:36px;height:auto;padding:6px 10px;font-size:13px;color:var(--rt-ink);
+}
+.rt-main .rt-field .choices__list--single{padding:2px 14px 2px 0}
+.rt-main .rt-field .choices__list--dropdown{z-index:20}
+.rt-toolbar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid #edf0f5;padding-top:10px}
+.rt-nav,.rt-actions{display:flex;flex-wrap:wrap;align-items:center;gap:7px;min-width:0}
+.rt-main .rt-toolbar button,.rt-main .rt-templates button{
+  width:auto!important;min-height:36px;height:auto!important;max-width:100%;padding:8px 12px!important;
+  border:1px solid var(--rt-border)!important;border-radius:7px!important;
+  color:var(--rt-navy)!important;background:#f8f9fc!important;
+  font-size:12px!important;font-weight:700!important;line-height:1.2!important;margin:0!important;
+  white-space:normal;cursor:pointer;box-shadow:none!important;
+}
+.rt-main .rt-toolbar button:hover,.rt-main .rt-templates button:hover{filter:brightness(.96)}
+.rt-main .rt-toolbar button:focus-visible,.rt-main .rt-templates button:focus-visible{outline:2px solid #506399;outline-offset:2px}
+.rt-main #btnAlertas{background:#fff0f0!important;color:#a8242b!important;border-color:#f1c6c8!important}
+.rt-main #btnPendientes{background:#fff6e3!important;color:#935500!important;border-color:#f0d6a3!important}
+.rt-main #btnToggleRevision{background:#edf1fa!important;color:#40558d!important;border-color:#d3ddef!important}
+.rt-main #btnToggleEdit{background:var(--rt-navy)!important;color:#fff!important;border-color:var(--rt-navy)!important}
+.rt-main #rt-bulk-trigger{background:var(--rt-gold)!important;color:var(--rt-navy)!important;border-color:#d9a900!important}
+.rt-templates{display:grid;grid-template-columns:auto minmax(170px,1fr) auto auto;gap:10px;align-items:end;border-top:1px solid #edf0f5;padding-top:10px}
+.rt-template-title{align-self:center;display:grid;gap:3px;min-width:110px}
+.rt-template-title strong{font-size:12px;color:var(--rt-navy)}
+.rt-template-title small{font-size:10px;color:var(--rt-muted)}
+.rt-main #btnCargarTpl{background:#edf1fa!important;color:#40558d!important}
+.rt-main button:disabled{opacity:.48;cursor:not-allowed}
+.rt-main #quick-add{background:white;border:1px solid var(--rt-border);border-radius:10px;margin:10px 0 0;padding:12px}
+.rt-main .editor-itinerario-header{margin:0 0 9px;padding:0 0 8px}
+.rt-main .editor-campo label{font-size:12px;color:var(--rt-muted)}
+.rt-main .editor-campo input,.rt-main .editor-campo select{border:1px solid var(--rt-border);border-radius:7px;padding:8px;min-height:36px}
+.rt-main #qa-add{background:var(--rt-navy);color:white;border:0;border-radius:7px}
+.rt-board-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin:17px 0 9px}
+.rt-board-heading h3{margin:0;font-size:15px;color:var(--rt-navy)}
+.rt-legend{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:11px;color:var(--rt-muted)}
+/* 8 días en pantallas anchas; menor anchura = filas adaptables. */
+.itinerario-page .rt-main #itinerario-container{
+ display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr))!important;
+ align-items:start!important;gap:10px!important;width:100%!important;max-width:none!important;
+ margin:0!important;padding:0!important;overflow:visible!important;
+}
+.rt-main #itinerario-container .dia-seccion{
+  width:auto!important;min-width:0!important;max-width:none!important;margin:0!important;
+  padding:10px!important;border:1px solid var(--rt-border)!important;border-top:3px solid var(--rt-blue)!important;
+  border-radius:10px!important;background:white!important;box-shadow:0 2px 5px #25264a08!important;
+  overflow-wrap:anywhere;overflow:visible!important;
+}
+.rt-main #itinerario-container .dia-seccion.domingo{background:#fff!important;border-top-color:#b56a72!important}
+.rt-main #itinerario-container .dia-seccion>h3{
+  margin:0 0 9px!important;padding:10px 8px!important;min-height:61px;
+  background:#eef1f8!important;border-radius:7px!important;text-align:left!important;
+  font-size:13px!important;line-height:1.35!important;color:var(--rt-navy)!important;
+  display:flex;align-items:flex-start;justify-content:center;flex-wrap:wrap;gap:5px;
+}
+.rt-main #itinerario-container .dia-seccion.domingo>h3{background:#fff2f2!important;color:#8b4049!important}
+.rt-main #itinerario-container .dia-seccion>h3 .badge{margin:0!important}
+.rt-main .badge{
+  display:inline-flex;align-items:center;width:max-content;max-width:100%;padding:3px 7px!important;
+  font-size:10px!important;line-height:1.15!important;font-weight:700!important;border-radius:999px!important;white-space:normal!important;
+}
+.rt-main .badge-ok{background:#e3f5ea!important;color:#17673a!important}
+.rt-main .badge-pendiente{background:#fff0d6!important;color:#865000!important}
+.rt-main .badge-rechazado{background:#fde7e8!important;color:#a1242b!important}
+.rt-main #itinerario-container .hotel-box{
+ margin:0 0 8px!important;padding:9px!important;border-radius:7px!important;
+ background:#eef2fb!important;border-left:3px solid #667bb3!important;color:#3a4b79;font-size:11px!important;line-height:1.4!important;
+}
+.rt-main #itinerario-container .hotel-box strong{font-size:10px;letter-spacing:.35px}
+.rt-main #itinerario-container .activity-list{list-style:none!important;margin:0!important;padding:0!important;display:grid!important;gap:7px!important}
+.rt-main #itinerario-container .activity-card{
+ display:block!important;width:100%!important;margin:0!important;padding:9px 8px!important;
+ background:#f8f9fc!important;border:1px solid #e6eaf1!important;border-left:3px solid #bdc7db!important;
+ border-radius:7px!important;box-shadow:none!important;min-width:0;overflow-wrap:anywhere;
+}
+.rt-main #itinerario-container .activity-card:has(.badge-ok){border-left-color:#56a778!important}
+.rt-main #itinerario-container .activity-card:has(.badge-pendiente){border-left-color:#dca545!important}
+.rt-main #itinerario-container .activity-card:has(.badge-rechazado){border-left-color:#d26068!important;background:#fff8f8!important}
+.rt-main #itinerario-container .activity-card h4{margin:0 0 5px!important;font-size:11px!important;font-weight:700;color:#506399!important;line-height:1.2!important;font-variant-numeric:tabular-nums}
+.rt-main #itinerario-container .activity-card p{margin:0 0 4px!important;font-size:11px!important;line-height:1.4!important;color:#657188!important}
+.rt-main #itinerario-container .activity-card p strong{font-size:12px!important;color:var(--rt-ink)!important;font-weight:700;line-height:1.35!important}
+.rt-main #itinerario-container .activity-card .actions:empty,.rt-main #itinerario-container .revision-actividad-slot:empty,.rt-main #itinerario-container .revision-dia-slot:empty{display:none!important}
+.rt-main #itinerario-container .activity-card .actions{justify-content:flex-end;flex-wrap:wrap;margin-top:6px}
+.rt-main #itinerario-container .activity-card .actions button{width:auto!important;min-height:27px;padding:4px 7px!important;border-radius:5px}
+.rt-main #itinerario-container .revision-motivo-visible{font-size:11px!important;line-height:1.4!important;padding:7px!important;color:#794712;background:#fff7eb;border-left:3px solid #e3a24b;margin:0 0 8px!important}
+.rt-main #itinerario-container .revision-motivo-visible.rechazado{background:#fff0f0;color:#a1242b;border-left-color:#d26068}
+.rt-main #itinerario-container .dia-seccion>.btn-add{width:100%;margin-top:9px;background:#eef1f8;color:#40558d;border:1px dashed #bac6df;border-radius:7px;min-height:32px}
+.rt-main #itinerario-container .empty{font-size:12px;color:var(--rt-muted);padding:12px;text-align:center}
+#rt-bulk-dialog::backdrop{background:#15172c80;backdrop-filter:blur(2px)}
+#rt-bulk-dialog{border-radius:14px!important;font-family:Arial,Helvetica,sans-serif;max-width:94vw}
+#rt-bulk-dialog header{position:sticky;top:0;z-index:4;padding:14px 18px!important}
+#rt-bulk-dialog [data-id="rows"]{background:#fff;border-color:#dfe4ee!important}
+#rt-bulk-dialog .rt-line{font-size:13px;line-height:1.4}
+#rt-bulk-dialog .rt-line>span{min-width:0;overflow-wrap:anywhere}
+#rt-bulk-dialog .rt-date{border-radius:6px;color:#25264a}
+#rt-bulk-dialog .rt-result{font-size:13px;line-height:1.45}
+@media(max-width:900px){
+ .rt-heading{grid-template-columns:minmax(0,1fr) minmax(120px,.45fr)}
+ .rt-heading>div:first-child{grid-column:1/-1}
+ .rt-templates{grid-template-columns:minmax(0,1fr) auto auto}
+ .rt-template-title{grid-column:1/-1}
+}
+@media(max-width:580px){
+ .itinerario-page .main.rt-main{padding:10px 10px 24px!important}
+ .rt-workspace{padding:10px;gap:10px}
+ .rt-heading{grid-template-columns:1fr;gap:9px}
+ .rt-toolbar,.rt-nav,.rt-actions{width:100%}
+ .rt-nav,.rt-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .rt-main .rt-toolbar .rt-nav button,.rt-main .rt-toolbar .rt-actions button{width:100%!important;min-height:40px!important}
+ .rt-templates{grid-template-columns:1fr 1fr}
+ .rt-templates .rt-field{grid-column:1/-1}
+ .rt-main .editor-itinerario-estado{white-space:normal;flex-wrap:wrap}
+ .itinerario-page .rt-main #itinerario-container{grid-template-columns:1fr!important}
+ .rt-main #itinerario-container .activity-card p strong{font-size:14px!important}
+ .rt-main #itinerario-container .activity-card h4,.rt-main #itinerario-container .activity-card p{font-size:12px!important}
+ .rt-main #itinerario-container .dia-seccion>h3{justify-content:flex-start;min-height:0;font-size:15px!important;align-items:center}
+}
+
   </style>
 </head>
 <body class="itinerario-page">
 
   <div id="encabezado"></div>
 
-  <main class="main">
-    <!-- Selector de Grupo -->
-    <div class="row">
-      <div class="column long">
-        <h2>PROGRAMA:<span id="grupo-title">–</span></h2>
+  <main class="main rt-main">
+    <section class="rt-workspace" aria-label="Herramientas del editor">
+      <div class="rt-heading">
+        <div>
+          <div class="rt-kicker">Operaciones · Editor de itinerarios</div>
+          <h2><span id="grupo-title">–</span></h2>
+        </div>
+        <div class="rt-field">
+          <label for="grupo-select-name">Nombre del grupo</label>
+          <select id="grupo-select-name"></select>
+        </div>
+        <div class="rt-field">
+          <label for="grupo-select-num">N° de negocio</label>
+          <select id="grupo-select-num"></select>
+        </div>
       </div>
-      <div class="column medium">
-        <label for="grupo-select-name">Nombre Grupo</label>
-        <select id="grupo-select-name"></select>
+      <div class="rt-toolbar" aria-label="Acciones del itinerario">
+        <div class="rt-nav">
+          <button type="button" id="btnAbrirCalendario" class="btn-add">📅 Calendario</button>
+          <button type="button" id="btnEstadisticas" class="btn-add">📊 Estadísticas</button>
+          <button type="button" id="btnAlertas" class="btn-add">⚠️ Alertas</button>
+          <button type="button" id="btnPendientes" class="btn-add">🕒 Pendientes</button>
+          <button type="button" id="btnHistorial" class="btn-add">🕘 Historial</button>
+        </div>
+        <div class="rt-actions">
+          <button type="button" id="btnToggleRevision" class="btn-add">🔎 Activar revisión</button>
+          <button type="button" id="btnToggleEdit" class="btn-add">🔓 Activar edición</button>
+          <!-- itinerario.js inserta aquí Edición masiva -->
+        </div>
       </div>
-      <div class="column short">
-        <label for="grupo-select-num">N° Negocio</label>
-        <select id="grupo-select-num"></select>
+      <div class="rt-templates">
+        <div class="rt-template-title"><strong>Plantillas</strong><small>Itinerarios guardados</small></div>
+        <div class="rt-field">
+          <label for="sel-plantillas">Seleccionar itinerario guardado</label>
+          <select id="sel-plantillas"></select>
+        </div>
+        <button type="button" id="btnGuardarTpl" class="btn-add">💾 Guardar itinerario</button>
+        <button type="button" id="btnCargarTpl" class="btn-add">📥 Cargar itinerario</button>
       </div>
-    </div>
-
-    <div class="row">
-      <div class="column medium">
-        <label>&nbsp;</label>
-        <button type="button" id="btnAbrirCalendario" class="btn-add" style="background-color: green; color: white;">📅 Ver Calendario</button>
-      </div>
-      <div class="column medium">
-        <label>&nbsp;</label>
-        <button type="button" id="btnEstadisticas" class="btn-add" style="background-color: black; color: white;">📊 Estadísticas</button>
-      </div>
-      <!-- Alertas -->
-      <div class="column medium">
-        <label>&nbsp;</label>
-        <button
-          type="button"
-          id="btnAlertas"
-          class="btn-add"
-          style="background-color:#dc2626; color:white;"
-        >
-          ⚠️ Alertas
-        </button>
-      </div>
-      
-      <!-- Pendientes -->
-      <div class="column medium">
-        <label>&nbsp;</label>
-        <button
-          type="button"
-          id="btnPendientes"
-          class="btn-add"
-          style="background-color:#f59e0b; color:white;"
-        >
-          🕒 Pendientes
-        </button>
-      </div>
-      
-      <!-- Historial -->
-      <div class="column medium">
-        <label>&nbsp;</label>
-        <button
-          type="button"
-          id="btnHistorial"
-          class="btn-add"
-          style="background:#334155; color:white;"
-        >
-          🕘 Historial
-        </button>
-      </div>
-      
-      <!-- Revisión -->
-      <div class="column medium">
-        <label>&nbsp;</label>
-        <button
-          type="button"
-          id="btnToggleRevision"
-          class="btn-add"
-          style="background:#2563eb; color:white;"
-        >
-          🔎 Activar Revisión
-        </button>
-      </div>
-      
-      <!-- Edición -->
-      <div class="column medium">
-        <label>&nbsp;</label>
-        <button
-          type="button"
-          id="btnToggleEdit"
-          class="btn-add"
-          style="background-color:red; color:white;"
-        >
-          🔓 Activar edición
-        </button>
-      </div>
-
-    <!-- Plantillas -->
-    <!-- Plantillas de itinerario -->
-    <div
-      class="row"
-      style="
-        margin-top:1rem;
-        width:100%;
-        display:flex;
-        align-items:end;
-        gap:10px;
-      "
-    >
-      <div class="column medium">
-        <label>&nbsp;</label>
-        <button
-          type="button"
-          id="btnGuardarTpl"
-          class="btn-add"
-          style="width:100%;"
-        >
-          💾 Guardar Itinerario
-        </button>
-      </div>
-    
-      <div class="column medium">
-        <label>Itinerario guardado</label>
-        <select
-          id="sel-plantillas"
-          style="width:100%;"
-        ></select>
-      </div>
-    
-      <div class="column medium">
-        <label>&nbsp;</label>
-        <button
-          type="button"
-          id="btnCargarTpl"
-          class="btn-add"
-          style="width:100%;"
-        >
-          📥 Cargar Itinerario
-        </button>
-      </div>
-    </div>
+    </section>
     <!-- Quick-Add -->
     <section id="quick-add" class="quick-add editor-itinerario-box">
     
@@ -727,6 +775,14 @@
       id="revision-grupo-container"
       style="display:none; margin:12px 0 18px;"
     ></div>
+    <div class="rt-board-heading">
+      <h3>Programa día a día</h3>
+      <div class="rt-legend" aria-label="Leyenda de revisión">
+        <span>Estado:</span><span class="badge badge-ok">Aprobado</span>
+        <span class="badge badge-pendiente">Pendiente</span>
+        <span class="badge badge-rechazado">Rechazado</span>
+      </div>
+    </div>
     <!-- Cards de Itinerario -->
     <div id="itinerario-container" class="grid"></div>
   </main>
