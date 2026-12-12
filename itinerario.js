@@ -1866,6 +1866,10 @@ function obtenerCambiosActividadHistorial(antes, despues) {
       label: 'Actividad'
     },
     {
+      key: 'actividadNombrePersonalizado',
+      label: 'Nombre personalizado'
+    },
+    {
       key: 'horaInicio',
       label: 'Hora inicio'
     },
@@ -6378,8 +6382,9 @@ async function renderItinerario(rtDates = null) {
 
               <p>
                 <strong>
-                  ${visibleName}
+                  ${escapeHTMLAlertas(rtNombreVisible(act,visibleName))}
                 </strong>
+                ${act.actividadNombrePersonalizado && K(act.actividadNombrePersonalizado)!==K(visibleName) ? '<br><small>Servicio: '+escapeHTMLAlertas(visibleName)+'</small>' : ''}
               </p>
 
               <p>
@@ -7224,6 +7229,7 @@ async function onSubmitModal(evt) {
     const afterObj = {
       ...beforeObj,
       ...payloadBase,
+      ...(K(beforeObj.actividad)!==K(payloadBase.actividad) || String(beforeObj.servicioId||'')!==String(payloadBase.servicioId||'') || K(beforeObj.servicioDestino)!==K(payloadBase.servicioDestino) ? {actividadNombrePersonalizado:''} : {}),
   
       revision:
         'pendiente',
@@ -15025,8 +15031,33 @@ function rtFingerprint(value) {
   return JSON.stringify(value, (_k,v) => v && typeof v==='object' && !Array.isArray(v)
     ? Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])) : v);
 }
-function rtServiceKey(a) {
-  return a.servicioId ? JSON.stringify([K(a.servicioDestino),String(a.servicioId)]) : 'nombre:'+K(a.actividad);
+function rtNombreVisible(a, fallback='') {
+  return String(a?.actividadNombrePersonalizado || fallback || a?.actividad || '').trim();
+}
+function rtDestParts(destino) {
+  return [...new Set(String(destino||'').split(/\s+Y\s+/i).map(K).filter(Boolean))];
+}
+function rtResolveBulkService(a, maps) {
+  const explicit=K(a.servicioDestino);
+  const pack=a.servicioId
+    ? (explicit ? maps.packs.find(p=>K(p.destino)===explicit&&String(p.id)===String(a.servicioId)) : maps.byId.get(a.servicioId))
+    : maps.byName.get(K(a.actividad));
+  // An explicit stored destination is authoritative; never infer another despite a catalog collision.
+  const resolved=pack && (!explicit||K(pack.destino)===explicit)?pack:null;
+  return {dest:explicit||K(resolved?.destino),pack:resolved};
+}
+function rtBulkDestinationMatches(g,a,maps,selected) {
+  const resolved=rtResolveBulkService(a,maps),gd=K(g.destino),parts=rtDestParts(g.destino);
+  // A combined program selected as such keeps all activities of that program.
+  if(rtDestParts(selected).length>1)return gd===selected;
+  if(resolved.dest)return resolved.dest===selected;
+  // Only unambiguous single-destination groups can use the legacy name fallback.
+  return parts.length===1&&gd===selected;
+}
+function rtServiceKey(a,resolved={},fallback='') {
+  const p=resolved.pack, dest=resolved.dest||K(fallback);
+  const id=a.servicioId||p?.id;
+  return id ? JSON.stringify([dest,String(id)]) : JSON.stringify([dest,'nombre',K(a.actividad)]);
 }
 function rtHistory(tx, g, fecha, idx, before, after, batchId) {
   tx.set(doc(collection(db,'historial')), {
@@ -15112,6 +15143,7 @@ async function rtOpenBulk(){
       <label class="rt-field-control"><span class="rt-check-title"><input type="checkbox" data-id="cStart"> Hora inicio</span><input type="time" data-id="start"></label>
       <label class="rt-field-control"><span class="rt-check-title"><input type="checkbox" data-id="cEnd"> Hora término</span><input type="time" data-id="end"></label>
       <label class="rt-field-control"><span class="rt-check-title"><input type="checkbox" data-id="cAct"> Reemplazar actividad</span><select data-id="replacement"></select></label>
+      <label class="rt-field-control"><span class="rt-check-title"><input type="checkbox" data-id="cName"> Nombre personalizado</span><input data-id="newName" maxlength="160" placeholder="Vacío = quitar nombre personalizado"><small>Solo cambia cómo se muestra en este editor; conserva el servicio.</small></label>
     </div>
     <p class="rt-note">Se mantienen fechas, pasajeros, notas y otras actividades. Los cambios vuelven a revisión pendiente.</p>
     <div data-id="result" class="rt-result" role="status"></div>
@@ -15120,7 +15152,9 @@ async function rtOpenBulk(){
   document.body.append(d);d.showModal();
   const q=id=>d.querySelector('[data-id="'+id+'"]');
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  let busy=false,groups=[],rows=[],selected=new Set(),plans=[],services=[],generation=0;
+  let busy=false,groups=[],rows=[],selected=new Set(),plans=[],services=[],generation=0,loadingDest=false;
+  const catalogCache=new Map();
+  const catalogFor=g=>{const key=JSON.stringify([getAnoTarifaGrupo(g),K(g.destino)]);if(!catalogCache.has(key))catalogCache.set(key,getServiciosMaps(g.destino,g).catch(e=>{catalogCache.delete(key);throw e;}));return catalogCache.get(key);};
   const setOptions=(el,options)=>{el.replaceChildren(...options.map(([v,t])=>new Option(t,v)));};
   const invalidate=()=>{plans=[];q('save').disabled=true;q('result').textContent='';};
   const close=()=>{if(!busy){d.close();d.remove();}};
@@ -15129,7 +15163,7 @@ async function rtOpenBulk(){
   function visible(){return matches().filter(r=>(!q('date').value||r.fecha===q('date').value)&&K(r.g.nombreGrupo+' '+r.g.numeroNegocio).includes(K(q('search').value)));}
   function draw(){
     const list=visible(),dates=[...new Set(list.map(r=>r.fecha))].sort(sortDiasItinerario);
-    q('rows').innerHTML=dates.map(f=>{const rs=list.filter(r=>r.fecha===f);return '<div class="rt-date"><label><input type="checkbox" data-date="'+esc(f)+'" '+(rs.every(r=>selected.has(r.id))?'checked':'')+'> '+esc(formatDiaItinerario(f))+' · '+rs.length+' actividades</label></div>'+rs.map(r=>'<label class="rt-line"><input type="checkbox" data-row="'+r.id+'" '+(selected.has(r.id)?'checked':'')+'><span style="flex:1">'+esc(r.g.numeroNegocio)+' · '+esc(r.g.nombreGrupo)+'<br><small>'+esc(r.a.actividad)+' · '+esc(r.a.pasajeros??r.g.cantidadgrupo??'—')+' pax</small></span><span>'+esc(r.a.horaInicio)+' – '+esc(r.a.horaFin)+'</span></label>').join('');}).join('')||'Sin coincidencias.';
+    q('rows').innerHTML=dates.map(f=>{const rs=list.filter(r=>r.fecha===f);return '<div class="rt-date"><label><input type="checkbox" data-date="'+esc(f)+'" '+(rs.every(r=>selected.has(r.id))?'checked':'')+'> '+esc(formatDiaItinerario(f))+' · '+rs.length+' actividades</label></div>'+rs.map(r=>'<label class="rt-line"><input type="checkbox" data-row="'+r.id+'" '+(selected.has(r.id)?'checked':'')+'><span style="flex:1">'+esc(r.g.numeroNegocio)+' · '+esc(r.g.nombreGrupo)+'<br><small>'+esc(rtNombreVisible(r.a))+' · '+esc(r.g.destino)+' · '+esc(r.a.pasajeros??r.g.cantidadgrupo??'—')+' pax</small></span><span>'+esc(r.a.horaInicio)+' – '+esc(r.a.horaFin)+'</span></label>').join('');}).join('')||'Sin coincidencias.';
     q('count').textContent=selected.size+' seleccionadas / '+matches().length+' actividades';
     q('rows').querySelectorAll('[data-row]').forEach(el=>el.onchange=()=>{el.checked?selected.add(Number(el.dataset.row)):selected.delete(Number(el.dataset.row));invalidate();draw();});
     q('rows').querySelectorAll('[data-date]').forEach(el=>el.onchange=()=>{list.filter(r=>r.fecha===el.dataset.date).forEach(r=>el.checked?selected.add(r.id):selected.delete(r.id));invalidate();draw();});
@@ -15140,45 +15174,84 @@ async function rtOpenBulk(){
     draw();
   }
   function actOptions(){
-    const map=new Map();rows.forEach(r=>map.set(r.key,r.a.actividad+(r.a.servicioDestino?' · '+r.a.servicioDestino:'')));
+    const map=new Map();rows.forEach(r=>map.set(r.key,(r.resolved.pack?.nombre||r.a.servicioNombre||r.a.actividad)+(r.resolved.dest?' · '+r.resolved.dest:'')));
     const old=q('act').value;
-    setOptions(q('act'),[['','Selecciona actividad'],...[...map].filter(([,n])=>K(n).includes(K(q('searchAct').value))).sort((a,b)=>a[1].localeCompare(b[1],'es'))]);
+    setOptions(q('act'),[['','Selecciona actividad'],...[...map].filter(([key,n])=>K(n).includes(K(q('searchAct').value))||rows.some(r=>r.key===key&&K(rtNombreVisible(r.a)).includes(K(q('searchAct').value)))).sort((a,b)=>a[1].localeCompare(b[1],'es'))]);
     if([...q('act').options].some(o=>o.value===old))q('act').value=old;
     chooseActivity();
   }
   async function destination(){
-    const gen=++generation;selected.clear();invalidate();rows=[];services=[];
-    const gs=groups.filter(g=>K(g.destino)===q('dest').value);
-    for(const g of gs)for(const [fecha,arr] of Object.entries(g.itinerario||{}))if(isFechaReal(fecha)&&Array.isArray(arr))arr.forEach((a,idx)=>{if(a?.actividad)rows.push({id:rows.length,g,fecha,idx,a,key:rtServiceKey(a),dayFingerprint:rtFingerprint(arr)});});
-    const linked=new Map();
-    for(const r of rows)if(r.a.servicioId){const name=K(r.a.actividad);if(!linked.has(name))linked.set(name,new Set());linked.get(name).add(r.key);}
-    for(const r of rows)if(!r.a.servicioId&&linked.get(K(r.a.actividad))?.size===1)r.key=[...linked.get(K(r.a.actividad))][0];
-    q('searchAct').value='';actOptions();q('status').textContent='Año operativo '+getAnoViajeOperativoActual()+' · '+gs.length+' grupos del destino · solo actividades con fecha real';
+    const gen=++generation;selected.clear();invalidate();rows=[];services=[];loadingDest=true;
+    const dest=q('dest').value, combined=rtDestParts(dest).length>1;
+    q('searchAct').value='';actOptions();
+    q('status').textContent='Buscando actividades del destino y programas combinados…';
     setOptions(q('replacement'),[['','Cargando servicios…']]);
-    if(!gs.length)return;
-    const maps=await getServiciosMaps(gs[0].destino,gs[0]);if(gen!==generation||!d.isConnected)return;
-    services=maps.packs;setOptions(q('replacement'),[['','Selecciona servicio'],...services.map((a,i)=>[String(i),a.nombre+' · '+a.destino])]);
+    try{
+      const gs=groups.filter(g=>combined?K(g.destino)===dest:
+        rtDestParts(g.destino).includes(dest)||Object.values(g.itinerario||{}).some(arr=>Array.isArray(arr)&&arr.some(a=>K(a?.servicioDestino)===dest)));
+      const records=await Promise.all(gs.map(async g=>({g,maps:await catalogFor(g)})));
+      if(gen!==generation||!d.isConnected)return;
+      const distinct=new Map();
+      for(const {g,maps} of records){
+        for(const [fecha,arr] of Object.entries(g.itinerario||{}))if(isFechaReal(fecha)&&Array.isArray(arr))arr.forEach((a,idx)=>{
+          if(!a?.actividad||!rtBulkDestinationMatches(g,a,maps,dest))return;
+          const resolved=rtResolveBulkService(a,maps);
+          rows.push({id:rows.length,g,fecha,idx,a,resolved,maps,key:rtServiceKey(a,resolved,g.destino),dayFingerprint:rtFingerprint(arr)});
+        });
+        for(const p of maps.packs){
+          if(!combined&&K(p.destino)!==dest)continue;
+          distinct.set(JSON.stringify([p.anoTarifa,K(p.destino),String(p.id)]),p);
+        }
+      }
+      // For unresolved legacy names, merge only if the same destination has a unique linked candidate.
+      const linked=new Map();
+      for(const r of rows)if(r.a.servicioId||r.resolved.pack){
+        const name=JSON.stringify([r.resolved.dest||K(r.g.destino),K(r.a.actividad)]);
+        if(!linked.has(name))linked.set(name,new Set());linked.get(name).add(r.key);
+      }
+      for(const r of rows)if(!r.a.servicioId&&!r.resolved.pack){
+        const name=JSON.stringify([r.resolved.dest||K(r.g.destino),K(r.a.actividad)]);
+        if(linked.get(name)?.size===1)r.key=[...linked.get(name)][0];
+      }
+      services=[...distinct.values()].sort((a,b)=>a.nombre.localeCompare(b.nombre,'es'));
+      setOptions(q('replacement'),[['','Selecciona servicio'],...services.map((p,i)=>[String(i),p.nombre+' · '+p.destino])]);
+      actOptions();
+      const groupCount=new Set(rows.map(r=>r.g.id)).size;
+      q('status').textContent='Año operativo '+getAnoViajeOperativoActual()+' · '+groupCount+' grupos con actividades de '+(dest||'este destino')+' · incluye programas combinados cuando corresponde.';
+    }finally{if(gen===generation)loadingDest=false;}
   }
   q('dest').onchange=()=>destination().catch(e=>rtToast(e.message,true));q('searchAct').oninput=actOptions;q('act').onchange=chooseActivity;
   q('date').onchange=()=>{invalidate();draw();};q('search').oninput=()=>{invalidate();draw();};
   q('visible').onclick=()=>{visible().forEach(r=>selected.add(r.id));invalidate();draw();};
   q('all').onclick=()=>{matches().forEach(r=>selected.add(r.id));invalidate();draw();};
   q('clear').onclick=()=>{selected.clear();invalidate();draw();};
-  for(const id of ['cStart','cEnd','cAct','start','end','replacement'])q(id).onchange=invalidate;
+  for(const id of ['cStart','cEnd','start','end','replacement'])q(id).onchange=invalidate;
+  q('newName').oninput=invalidate;
+  q('cName').onchange=()=>{if(q('cName').checked)q('cAct').checked=false;invalidate();};
+  q('cAct').onchange=()=>{if(q('cAct').checked)q('cName').checked=false;invalidate();};
   q('preview').onclick=async()=>{
-    if(busy)return;invalidate();
+    if(busy||loadingDest)return;invalidate();
     try{
       const list=matches().filter(r=>selected.has(r.id));
       if(!list.length)throw Error('Selecciona actividades.');
-      if(!['cStart','cEnd','cAct'].some(id=>q(id).checked))throw Error('Marca al menos un campo.');
+      if(!['cStart','cEnd','cAct','cName'].some(id=>q(id).checked))throw Error('Marca al menos un campo.');
       if(q('cStart').checked&&!q('start').value||q('cEnd').checked&&!q('end').value)throw Error('Completa las horas marcadas.');
       const sv=q('cAct').checked?services[Number(q('replacement').value)]:null;
       if(q('cAct').checked&&(!q('replacement').value||!sv))throw Error('Selecciona un servicio válido.');
-      const draft=list.map(r=>{const patch={};if(q('cStart').checked)patch.horaInicio=q('start').value;if(q('cEnd').checked)patch.horaFin=q('end').value;if(sv)Object.assign(patch,{actividad:sv.nombre,servicioId:sv.id,servicioNombre:sv.nombre,servicioDestino:sv.destino});return {...r,patch};}).filter(r=>Object.entries(r.patch).some(([k,v])=>r.a[k]!==v));
+      if(sv&&list.some(r=>getAnoTarifaGrupo(r.g)!==sv.anoTarifa||!r.maps.packs.some(p=>String(p.id)===String(sv.id)&&K(p.destino)===K(sv.destino))))throw Error('El nuevo servicio no pertenece al catálogo de todos los grupos seleccionados.');
+      const customName=q('newName').value.trim().toUpperCase();
+      const draft=list.map(r=>{
+        const patch={};
+        if(q('cStart').checked)patch.horaInicio=q('start').value;
+        if(q('cEnd').checked)patch.horaFin=q('end').value;
+        if(sv)Object.assign(patch,{actividad:sv.nombre,servicioId:sv.id,servicioNombre:sv.nombre,servicioDestino:sv.destino,actividadNombrePersonalizado:''});
+        if(q('cName').checked)patch.actividadNombrePersonalizado=customName;
+        return {...r,patch};
+      }).filter(r=>Object.entries(r.patch).some(([k,v])=>(r.a[k]??'')!==v));
       if(!draft.length)throw Error('No hay cambios distintos de los actuales.');
       if(sv&&draft.some(r=>getAnoTarifaGrupo(r.g)!==sv.anoTarifa))throw Error('El catálogo de servicio no corresponde al año de todos los grupos.');
       plans=draft;
-      q('result').textContent=plans.map(r=>{const next={...r.a,...r.patch};const overlaps=(r.g.itinerario[r.fecha]||[]).map((a,i)=>({...a,...(plans.find(p=>p.g.id===r.g.id&&p.fecha===r.fecha&&p.idx===i)?.patch||{})})).filter((a,i)=>i!==r.idx&&rtOverlap(next,a));return r.g.numeroNegocio+' · '+r.g.nombreGrupo+' · '+r.fecha+'\n'+r.a.actividad+' '+r.a.horaInicio+'–'+r.a.horaFin+' → '+next.actividad+' '+next.horaInicio+'–'+next.horaFin+(overlaps.length?' ⚠ Posible superposición: '+overlaps.map(a=>a.actividad).join(', '):'');}).join('\n\n');
+      q('result').textContent=plans.map(r=>{const next={...r.a,...r.patch};const overlaps=(r.g.itinerario[r.fecha]||[]).map((a,i)=>({...a,...(plans.find(p=>p.g.id===r.g.id&&p.fecha===r.fecha&&p.idx===i)?.patch||{})})).filter((a,i)=>i!==r.idx&&rtOverlap(next,a));return r.g.numeroNegocio+' · '+r.g.nombreGrupo+' · '+r.fecha+'\n'+rtNombreVisible(r.a)+' '+r.a.horaInicio+'–'+r.a.horaFin+' → '+rtNombreVisible(next)+' '+next.horaInicio+'–'+next.horaFin+(overlaps.length?' ⚠ Posible superposición: '+overlaps.map(a=>a.actividad).join(', '):'');}).join('\n\n');
       q('save').disabled=false;
     }catch(e){q('result').textContent=e.message;}
   };
@@ -15203,7 +15276,12 @@ async function rtOpenBulk(){
     q('close').textContent='Cerrar / volver a consultar';
   };
   try{groups=await getGruposAnoOperativo();if(!d.isConnected)return;
-    const dests=new Map(groups.filter(g=>g.destino).map(g=>[K(g.destino),g.destino]));
+    const dests=new Map();
+    for(const g of groups){
+      if(g.destino)dests.set(K(g.destino),String(g.destino));
+      for(const part of rtDestParts(g.destino))if(!dests.has(part))dests.set(part,part);
+      for(const arr of Object.values(g.itinerario||{}))if(Array.isArray(arr))for(const a of arr)if(a?.servicioDestino&&!dests.has(K(a.servicioDestino)))dests.set(K(a.servicioDestino),String(a.servicioDestino));
+    }
     setOptions(q('dest'),[['','Selecciona destino'],...[...dests].sort((a,b)=>a[1].localeCompare(b[1],'es'))]);
     q('dest').value=K(groups.find(g=>g.id===selectNum.value)?.destino);
     await destination();
