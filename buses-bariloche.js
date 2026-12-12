@@ -1,6 +1,6 @@
 import { app, db } from './firebase-init.js';
 import { getAuth, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.7.3/firebase-auth.js';
-import { collection, getDocs, doc, getDoc, runTransaction, serverTimestamp } from 'https://www.gstatic.com/firebasejs/11.7.3/firebase-firestore.js';
+import { collection, getDocs, doc, getDoc, runTransaction, serverTimestamp, onSnapshot } from 'https://www.gstatic.com/firebasejs/11.7.3/firebase-firestore.js';
 
 const $ = id => document.getElementById(id);
 const turns = { manana: 'Mañana', tarde: 'Tarde', noche: 'Noche' };
@@ -8,6 +8,9 @@ const clean = value => String(value ?? '').trim();
 const norm = value => clean(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
 const esc = value => clean(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid = () => crypto.randomUUID();
+let stopPlan = () => {};
+let stopOthers = [];
+let otherPlans = {};
 const state = { date:'', turn:'manana', groups:[], buses:[], moves:[], revision:0, dirty:false, busy:false, ready:false, user:null, busEdit:null, moveEdit:null };
 
 function dateISO(value = new Date()) {
@@ -37,21 +40,21 @@ function extractActivities(data, date) {
   return Object.entries(day).filter(([,a]) => a && typeof a === 'object').map(([id,a]) => {
     const candidates = [a.hora,a.horario,a.horaInicio,a.horaSalida,a.horaTexto,a.horaLabel,...Object.values(a)];
     const hour = candidates.find(v => typeof v === 'string' && regex.test(v))?.match(regex)?.[0] || '';
-    return {id, hour, name:clean(a.actividad || a.titulo || a.nombre || '(sin nombre)'), place:clean(a.lugar || a.ciudad)};
+    return {id, hour, name:clean(a.actividad || a.act || a.titulo || a.nombre || '(sin nombre)'), place:clean(a.lugar || a.ciudad)};
   }).sort((a,b) => (a.hour ? mins(a.hour) : 9999)-(b.hour ? mins(b.hour) : 9999));
 }
 async function loadGroups(date) {
   const snap = await getDocs(collection(db,'grupos'));
   return snap.docs.flatMap(item => {
     const g = item.data();
-    if (!norm(g.destino || g.destinoBase).includes('BARILOCHE')) return [];
-    const start = dateISO(g.fechaInicioViaje || g.fechaInicio || g.inicioViaje || '');
-    const end = dateISO(g.fechaFinViaje || g.fechaFin || g.finViaje || '');
+    if (!norm(g.destinoPrincipal || g.destino || g.destinoBase).includes('BARILOCHE')) return [];
+    const start = dateISO(g.fechaInicioViaje || g.fechaInicio || g.fechaSalida || g.inicioViaje || g.inicio || '');
+    const end = dateISO(g.fechaFinViaje || g.fechaFin || g.fechaRegreso || g.finViaje || g.fin || '');
     if (!start || !end || date < start || date > end) return [];
-    const pax = Number(g.cantidadGrupo ?? g.pax ?? g.paxTotal ?? 0);
+    const pax = Number(g.cantidadGrupo ?? g.pax?.total ?? g.paxTotal ?? g.pax ?? 0);
     return [{id:item.id, number:clean(g.numeroNegocio || g.numNegocio || g.numero || item.id),
-      name:clean(g.nombreGrupo || g.grupo || g.nombre || '(sin nombre)'),
-      coord:clean(g.coordinadorNombre || g.coordinador || g.coordNombre || 'Sin coordinador'),
+      name:clean(g.aliasGrupo || g.nombreGrupo || g.grupo || g.nombre || [g.colegio,g.curso].filter(Boolean).join(' ') || '(sin nombre)'),
+      coord:clean(g.coordinadorNombre || (Array.isArray(g.coordinadores)?g.coordinadores.map(c=>c?.nombre||c).filter(Boolean).join(' / '):'') || g.coordinador || g.coordNombre || 'Sin coordinador'),
       pax:Number.isFinite(pax) ? pax : 0, activities:extractActivities(g.itinerario,date)}];
   }).sort((a,b) => a.coord.localeCompare(b.coord,'es') || a.name.localeCompare(b.name,'es'));
 }
@@ -88,6 +91,22 @@ async function openPlan(date,turn) {
     state.dirty = false;
     state.ready = true;
     resetBusForm();
+    stopPlan(); stopOthers.forEach(fn=>fn()); otherPlans={};
+    stopOthers=Object.keys(turns).filter(t=>t!==turn).map(t=>onSnapshot(refFor(date,t),snap=>{
+      if(state.date!==date||state.turn!==turn)return;
+      otherPlans[t]=snap.data()||{};
+      render();
+    },err=>console.error('Otro turno',err)));
+    stopPlan=onSnapshot(refFor(date,turn),snap=>{
+      if(state.date!==date||state.turn!==turn)return;
+      const p=snap.data()||{},revision=Number(p.revision||0);
+      if(revision===state.revision)return;
+      if(state.dirty||state.busy||state.busEdit||$('movementDialog').open){
+        status('Otra persona cambió el turno. Guarda o vuelve a cargar antes de continuar.','warn');return;
+      }
+      state.buses=p.buses||[];state.moves=p.movimientos||[];state.revision=revision;
+      render();status('Actualizado desde Coordinación General.','ok');
+    },err=>status(err.message,'error'));
     render();
     status('Planificación cargada.','ok');
   } catch (err) {
@@ -103,10 +122,27 @@ async function savePlan() {
   const ref = refFor(state.date,state.turn);
   try {
     const revision = await runTransaction(db,async tx => {
-      const snap = await tx.get(ref);
-      const actual = Number(snap.data()?.revision || 0);
+      const all=Object.keys(turns);
+      const snaps=await Promise.all(all.map(t=>tx.get(refFor(state.date,t))));
+      const plans=Object.fromEntries(all.map((t,i)=>[t,snaps[i].data()||{}]));
+      const current=plans[state.turn];
+      const actual = Number(current.revision || 0);
       if (actual !== state.revision) throw new Error('REVISION_CONFLICT');
-      tx.set(ref,{fecha:state.date,destino:'BARILOCHE',turno:state.turn,buses:state.buses,movimientos:state.moves,
+      for(const m of state.moves) {
+        const old=(current.movimientos||[]).find(x=>x.id===m.id);
+        if(old&&JSON.stringify(old)===JSON.stringify(m))continue;
+        const numbers=m.busIds.map(id=>norm(busBy(id)?.number)).filter(Boolean);
+        if(state.moves.some(other=>other.id!==m.id&&other.busIds.some(id=>m.busIds.includes(id))&&blockOverlap(m,other)))throw new Error('SAME_TURN_CONFLICT');
+        for(const t of all) {
+          if(t===state.turn)continue;
+          const p=plans[t];
+          for(const other of p.movimientos||[]) {
+            const shared=other.busIds.some(id=>numbers.includes(norm((p.buses||[]).find(b=>b.id===id)?.number)));
+            if(shared&&blockOverlap(m,other))throw new Error('CROSS_TURN_CONFLICT');
+          }
+        }
+      }
+      tx.set(ref,{...current,fecha:state.date,destino:'BARILOCHE',turno:state.turn,buses:state.buses,movimientos:state.moves,
         revision:actual+1,updatedAt:serverTimestamp(),updatedBy:state.user.uid});
       return actual+1;
     });
@@ -115,7 +151,7 @@ async function savePlan() {
     status('Planificación guardada.','ok');
   } catch(err) {
     console.error(err);
-    status(err.message==='REVISION_CONFLICT'?'Otra persona guardó este turno. Conserva tus cambios y recarga cuando puedas reconciliarlos.':'No se pudo guardar. Tus cambios siguen en pantalla. Revisa los permisos de Firestore.','error');
+    status(err.message==='SAME_TURN_CONFLICT'?'Dos movimientos del turno utilizan el mismo bus al mismo tiempo.':err.message==='CROSS_TURN_CONFLICT'?'El bus ya está ocupado en otro turno. Revisa los horarios.':err.message==='REVISION_CONFLICT'?'Otra persona guardó este turno. Conserva tus cambios y recarga cuando puedas reconciliarlos.':'No se pudo guardar. Tus cambios siguen en pantalla. Revisa los permisos de Firestore.','error');
   } finally { setBusy(false); }
 }
 function groupBy(id) { return state.groups.find(g => g.id === id); }
@@ -125,15 +161,23 @@ function groupLabel(g) { return g ? g.coord+' · '+g.name+' ('+g.number+')' : ''
 function sortedMoves() { return state.moves.slice().sort((a,b) => a.pickup.localeCompare(b.pickup)); }
 function busLabel(m) { return m.busIds.map(id => busBy(id)?.number || 'Bus no disponible').join(' + '); }
 function currentGroupLabel(m) { return groupBy(m.groupId)?.coord || m.coord || m.groupName || 'Sin coordinador'; }
+function blockStart(m){return mins(m.approachStart||m.pickup);}
+function blockEnd(m){return m.estado==='liberado'&&m.releaseActual?mins(m.releaseActual):m.espera||m.estado==='espera'?1440:m.release?mins(m.release):1440;}
+function blockOverlap(a,b){return blockStart(a)<blockEnd(b)&&blockStart(b)<blockEnd(a);}
 function effectiveNext(m) {
-  if (!m.next) return null;
+  if (!m.next) {
+    const names=m.busIds.map(id=>norm(busBy(id)?.number)).filter(Boolean);
+    const candidates=[...state.moves.map(item=>({item,buses:state.buses})),...Object.values(otherPlans).flatMap(p=>(p.movimientos||[]).map(item=>({item,buses:p.buses||[]})))].filter(({item,buses})=>item.id!==m.id&&item.pickup>m.pickup&&item.busIds.some(id=>names.includes(norm(buses.find(b=>b.id===id)?.number)))).sort((a,b)=>a.item.pickup.localeCompare(b.item.pickup));
+    const n=candidates[0]?.item;
+    return n?{time:n.pickup,activity:n.origin,coord:n.coord,groupName:n.groupName,linked:true}:null;
+  }
   const linked = m.next.linkId && moveBy(m.next.linkId);
   if (linked) return {time:linked.pickup, activity:linked.origin, coord:currentGroupLabel(linked), groupName:groupBy(linked.groupId)?.name || linked.groupName, linked:true};
   return {time:m.next.time,activity:m.next.activity,coord:groupBy(m.next.groupId)?.coord || m.next.coord,groupName:groupBy(m.next.groupId)?.name || m.next.groupName,linked:false};
 }
 function rowValues(m) {
   const next = effectiveNext(m);
-  return [busLabel(m),m.pickup,currentGroupLabel(m),m.origin,m.activity,m.notes,
+  return [busLabel(m),m.pickup,currentGroupLabel(m),m.origin,m.activity,[m.notes,m.estado==='liberado'?'Liberado '+(m.releaseActual||''):m.espera?'En espera':''].filter(Boolean).join(' · '),
     next?.time || '',next?.activity || '',[next?.coord,next?.groupName].filter(Boolean).join(' · ')];
 }
 function warnings(m) {
@@ -145,7 +189,7 @@ function warnings(m) {
   if (capacity < pax) result.push('Capacidad insuficiente ('+capacity+'/'+pax+' pax)');
   if (!pax) result.push('Cantidad de pasajeros sin informar');
   if (m.arrival && m.activityTime && mins(m.arrival)>mins(m.activityTime)) result.push('Llegada posterior al inicio de actividad');
-  if (!m.release) result.push('Falta hora de liberación; no es posible comprobar todos los cruces');
+  if (!m.release && !m.releaseActual && !m.espera) result.push('Falta hora de liberación; no es posible comprobar todos los cruces');
   if (m.next?.linkId && !moveBy(m.next.linkId)) result.push('Próximo movimiento eliminado');
   if (m.next && !m.next.linkId) result.push('Próximo servicio pendiente de vincular');
   const linked = m.next?.linkId && moveBy(m.next.linkId);
@@ -153,8 +197,7 @@ function warnings(m) {
   if (m.release && effectiveNext(m)?.time && mins(effectiveNext(m).time)<mins(m.release)) result.push('Próximo servicio antes de la liberación');
   for (const other of state.moves) {
     if (other.id===m.id || !other.busIds.some(id=>m.busIds.includes(id))) continue;
-    if (m.pickup===other.pickup || (m.release && mins(other.pickup)>=mins(m.pickup) && mins(other.pickup)<mins(m.release)) ||
-      (other.release && mins(m.pickup)>=mins(other.pickup) && mins(m.pickup)<mins(other.release))) {
+    if (blockOverlap(m,other)) {
       result.push('Cruce con '+other.pickup+' · '+currentGroupLabel(other));
     }
   }
@@ -304,9 +347,16 @@ function saveMove(e) {
       next={linkId:'',groupId:nextGroup.id,coord:nextGroup.coord,groupName:nextGroup.name,activity:nextActivity,activityId:nextAct?.id||'',time};
     }
   }
-  const m={id:previous?.id||uid(),busIds,groupId:$('moveGroup').value,coord:group?.coord||previous.coord,groupName:group?.name||previous.groupName,
+  if(previous?.estado && previous.estado!=='programado')return alert('Este movimiento ya comenzó. Actualiza su estado desde el portal.');
+  const m={...previous,id:previous?.id||uid(),busIds,groupId:$('moveGroup').value,coord:group?.coord||previous.coord,groupName:group?.name||previous.groupName,
     pax:group?.pax??previous.pax,pickup,origin,activity,activityId:act?.id||'',activityTime:$('activityTime').value,
     arrival,release,notes:clean($('notes').value),next};
+  if(previous?.approachStart) {
+    const approach=Number(previous.approachMin||0), start=mins(pickup)-approach;
+    if(start<0)return alert('El desplazamiento previo comienza el día anterior.');
+    m.approachStart=String(Math.floor(start/60)).padStart(2,'0')+':'+String(start%60).padStart(2,'0');
+  }
+  if(previous?.historial)m.historial=[...previous.historial,{accion:'Orden modificada desde escritorio',uid:state.user.uid,fecha:new Date().toISOString()}];
   if (previous) state.moves=state.moves.map(item=>item.id===m.id?m:item);
   else state.moves.push(m);
   for (const item of state.moves) {
@@ -420,6 +470,8 @@ function bindEvents() {
     if (button.dataset.editMove) openMove(button.dataset.editMove);
     if (button.dataset.deleteMove) {
       const id=button.dataset.deleteMove;
+      const selected=moveBy(id);
+      if(selected?.estado && selected.estado!=='programado')return alert('Este movimiento ya comenzó y tiene historial operativo.');
       const linked=state.moves.some(m=>m.next?.linkId===id);
       if (!confirm(linked?'Este servicio está vinculado. ¿Eliminarlo y dejar pendiente la próxima asignación?':'¿Eliminar este movimiento?')) return;
       for (const m of state.moves) {
@@ -441,6 +493,7 @@ status('Comprobando sesión…');
 onAuthStateChanged(getAuth(app),async user=>{
   state.user=user;
   if (!user) {
+    stopPlan();stopOthers.forEach(fn=>fn());stopOthers=[];otherPlans={};
     state.ready=false;
     setBusy(true);
     status('Inicia sesión en el Sistema de Operaciones para acceder.','error');
