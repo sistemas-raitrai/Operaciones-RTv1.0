@@ -780,7 +780,36 @@ body.itinerario-page #rt-bulk-dialog{
  #rt-bulk-dialog .rt-bulk-actions button{flex:1 1 130px}
 }
 
-  </style>
+  
+/* Planificación de jornadas y borrador acumulado */
+#rt-bulk-dialog [hidden]{display:none!important}
+#rt-bulk-dialog [data-id="mode"]{min-width:235px}
+#rt-bulk-dialog [data-id="draftCount"]{margin-left:auto;color:#89510c;background:#fff3df;padding:7px 10px;border-radius:7px;font-size:12px}
+#rt-bulk-dialog [data-id="blockFields"]{display:grid;gap:10px}
+#rt-bulk-dialog [data-id="apply"]{background:#efbc00!important;border-color:#d4a600!important;color:#25264a!important;justify-self:start}
+#rt-bulk-dialog .rt-draft-panel{border:1px solid #dfe4ee;border-radius:8px;padding:9px 11px;background:#fafbfe}
+#rt-bulk-dialog .rt-draft-panel summary{font-weight:700;cursor:pointer;color:#40558d}
+#rt-bulk-dialog [data-id="draftRows"]{max-height:24vh;overflow:auto}
+#rt-bulk-dialog .rt-draft-line{display:flex;gap:8px;justify-content:space-between;align-items:center;font-size:12px;padding:7px 0;border-bottom:1px solid #e5e9f1;overflow-wrap:anywhere}
+#rt-bulk-dialog .rt-draft-line button{flex:0 0 auto}
+#rt-bulk-dialog [data-id="resetDraft"]{margin-top:8px!important;color:#a1242b!important}
+#rt-bulk-dialog .rt-matrix{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%;font-size:12px;text-align:left}
+#rt-bulk-dialog .rt-matrix th,#rt-bulk-dialog .rt-matrix td{padding:7px;vertical-align:top;border-bottom:1px solid #dfe4ee;border-right:1px solid #dfe4ee}
+#rt-bulk-dialog .rt-matrix thead th{position:sticky;top:0;z-index:2;background:#e8edf7;min-width:150px;max-width:240px;overflow-wrap:anywhere}
+#rt-bulk-dialog .rt-matrix tr>th:first-child{position:sticky;left:0;z-index:1;min-width:180px;max-width:200px;background:#f4f6fb;overflow-wrap:anywhere}
+#rt-bulk-dialog .rt-matrix thead tr>th:first-child{z-index:3;background:#e8edf7}
+#rt-bulk-dialog .rt-matrix th small{font-size:10px;color:#657188;font-weight:normal}
+#rt-bulk-dialog .rt-matrix-cell{display:grid;gap:4px;min-width:135px;padding:5px;border-radius:6px;background:#f8f9fc;margin-bottom:4px}
+#rt-bulk-dialog .rt-matrix-cell.rt-changed{background:#e4f4e8;outline:1px solid #86c89e}
+#rt-bulk-dialog .rt-matrix-cell label{font-size:10px}
+#rt-bulk-dialog .rt-matrix-cell input{height:30px!important;min-height:30px!important;font-size:12px!important}
+#rt-bulk-dialog .rt-matrix-cell small{font-size:10px;color:#17673a}
+#rt-bulk-dialog .rt-matrix-empty{padding:12px;margin:0;color:#657188}
+#rt-bulk-dialog [data-id="rows"]:has(.rt-matrix){max-height:46vh}
+.rt-main .btn-aprobar-todo-dia{background:#e3f5ea!important;color:#17673a!important;border:1px solid #9ccbab!important;border-radius:7px;padding:8px 10px!important;cursor:pointer;font-weight:700}
+@media(max-width:560px){#rt-bulk-dialog [data-id="draftCount"]{margin-left:0}#rt-bulk-dialog [data-id="mode"]{min-width:0}#rt-bulk-dialog .rt-matrix tr>th:first-child{min-width:115px;max-width:125px}}
+
+</style>
 </head>
 <body class="itinerario-page">
 
@@ -1174,7 +1203,7 @@ body.itinerario-page #rt-bulk-dialog{
       document.getElementById('encabezado').innerHTML = html;
       await import('./firebase-init.js');
       await import('./script.js');      // Header: usuario, reloj, botones
-      await import('./itinerario.js?v=20261212-2');  // Lógica de esta página
+      await import('./itinerario.js?v=20261212-3');  // Lógica de esta página
     })();
   </script>
 
