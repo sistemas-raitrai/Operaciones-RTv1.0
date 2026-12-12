@@ -9,7 +9,7 @@
   <link rel="icon" type="image/png" href="Logo Raitrai.png" />
   <!-- Estilos mínimos para nuevos elementos (puedes moverlos a estilos.css) -->
   <style>
-    .estado-revision { margin: 1rem 0; font-weight: 600; }
+.estado-revision { margin: 1rem 0; font-weight: 600; }
     .estado-revision .badge { padding: .25rem .6rem; border-radius: 999px; }
     .badge-ok { background: #16a34a; color: #fff; }
     .badge-pendiente { background: #f59e0b; color: #fff; }
@@ -666,6 +666,119 @@ body.itinerario-page {
  .rt-main #itinerario-container .activity-card h4,.rt-main #itinerario-container .activity-card p{font-size:12px!important}
  .rt-main #itinerario-container .dia-seccion>h3{justify-content:flex-start;min-height:0;font-size:15px!important;align-items:center}
 }
+/* ===== Controles propios de itinerario: neutraliza reglas genéricas de estilos.css ===== */
+body.itinerario-page { margin:0; padding:0; }
+body.itinerario-page #encabezado{min-height:54px}
+body.itinerario-page .rt-main{padding-top:15px!important}
+.rt-main .rt-template-panel{border-top:1px solid #edf0f5;padding-top:8px}
+.rt-main .rt-template-panel>summary{
+  display:flex;align-items:center;gap:8px;width:max-content;max-width:100%;
+  cursor:pointer;list-style:none;color:var(--rt-navy);font-size:12px;font-weight:700;
+  padding:7px 10px;border:1px solid var(--rt-border);border-radius:7px;background:#f8f9fc
+}
+.rt-main .rt-template-panel>summary::-webkit-details-marker{display:none}
+.rt-main .rt-template-panel>summary::before{content:"▸";font-size:12px}
+.rt-main .rt-template-panel[open]>summary::before{content:"▾"}
+.rt-main .rt-template-panel>summary small{font-size:11px;color:var(--rt-muted);font-weight:400}
+.rt-main .rt-template-panel .rt-templates{
+  grid-template-columns:minmax(180px,1.3fr) minmax(150px,.75fr) auto auto;
+  gap:10px;border:1px solid #e0e5ee;padding:12px;margin-top:8px;border-radius:8px;background:#f8f9fc
+}
+.rt-main .rt-template-warning{grid-column:1/-1;color:#89510c;font-size:12px;line-height:1.4;margin:0}
+.rt-main .rt-template-panel #btnCargarTpl{background:#fff3df!important;color:#865000!important;border-color:#e6c88d!important}
+/* Modal independiente: no hereda el ancho 100% de input[type=checkbox]. */
+body.itinerario-page #rt-bulk-dialog{
+  box-sizing:border-box;position:fixed;inset:0;margin:auto;
+  width:min(1040px,calc(100vw - 24px))!important;max-width:calc(100vw - 24px)!important;
+  max-height:min(92vh,940px)!important;padding:0!important;border:0!important;
+  border-radius:14px!important;background:#fff;color:#25264a;
+  box-shadow:0 18px 64px #14162b40;overflow:auto;overscroll-behavior:contain;
+  font:14px/1.45 Arial,Helvetica,sans-serif;text-transform:none;
+}
+#rt-bulk-dialog::backdrop{background:#18203980;backdrop-filter:blur(2px)}
+#rt-bulk-dialog *,#rt-bulk-dialog *::before,#rt-bulk-dialog *::after{box-sizing:border-box}
+#rt-bulk-dialog .rt-bulk-head{
+  position:sticky;top:0;z-index:5;display:flex;justify-content:space-between;align-items:center;
+  gap:12px;padding:15px 18px;background:#25264a;color:#fff
+}
+#rt-bulk-dialog .rt-bulk-head strong{font-size:17px;line-height:1.3}
+#rt-bulk-dialog .rt-bulk-head small{display:block;color:#dce0f0;font-size:11px;margin-top:3px;font-weight:400}
+#rt-bulk-dialog .rt-bulk-body{display:grid;gap:12px;padding:16px 18px}
+#rt-bulk-dialog [data-id="status"]{font-size:12px;color:#59677e;background:#f4f6fb;padding:9px 11px;border-radius:7px}
+#rt-bulk-dialog .rt-section-title{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:#506399;margin:0}
+#rt-bulk-dialog .rt-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;align-items:start}
+#rt-bulk-dialog .rt-change-fields{grid-template-columns:repeat(3,minmax(0,1fr))}
+#rt-bulk-dialog label{margin:0!important;padding:0;display:block;min-width:0;max-width:100%;font-weight:600;font-size:12px;color:#344158;text-transform:none}
+#rt-bulk-dialog .rt-field-control{display:grid;gap:5px;min-width:0;align-content:start}
+#rt-bulk-dialog input:not([type="checkbox"]),#rt-bulk-dialog select{
+  appearance:auto;width:100%!important;min-width:0!important;max-width:100%!important;
+  height:36px!important;min-height:36px!important;margin:0!important;padding:6px 9px!important;
+  border:1px solid #ccd4e3!important;border-radius:7px!important;background:#fff!important;
+  color:#25264a!important;font:13px/1.3 Arial,Helvetica,sans-serif!important;text-transform:none!important;
+}
+#rt-bulk-dialog input[type="checkbox"]{
+  appearance:auto!important;display:inline-block!important;position:static!important;
+  width:17px!important;height:17px!important;min-width:17px!important;max-width:17px!important;
+  min-height:17px!important;max-height:17px!important;flex:0 0 17px!important;
+  margin:0!important;padding:0!important;vertical-align:middle!important;accent-color:#506399;
+  float:none!important;cursor:pointer
+}
+#rt-bulk-dialog .rt-selection-tools{display:flex;flex-wrap:wrap;gap:7px;align-items:center}
+#rt-bulk-dialog [data-id="count"]{margin-left:auto;font-size:12px;color:#506399}
+#rt-bulk-dialog button{
+  width:auto!important;max-width:100%;min-height:34px;display:inline-flex;align-items:center;justify-content:center;
+  padding:7px 12px!important;margin:0!important;border:1px solid #d1d8e5!important;border-radius:7px!important;
+  background:#fff!important;color:#25264a!important;font:600 12px/1.3 Arial,Helvetica,sans-serif!important;
+  cursor:pointer;text-transform:none!important;box-shadow:none!important
+}
+#rt-bulk-dialog button:hover:not(:disabled){filter:brightness(.96)}
+#rt-bulk-dialog button:disabled{opacity:.5;cursor:default}
+#rt-bulk-dialog [data-id="rows"]{
+  max-height:34vh;min-height:72px;overflow:auto;border:1px solid #dfe4ee;border-radius:9px;background:#fff;
+}
+#rt-bulk-dialog .rt-date{position:sticky;top:0;z-index:2;background:#edf1fa;border-radius:0;margin:0;padding:0;color:#25264a}
+#rt-bulk-dialog .rt-date>label{
+  display:flex!important;align-items:center;gap:10px;margin:0!important;padding:9px 12px!important;
+  min-height:38px;width:100%!important;cursor:pointer;font-size:12px
+}
+#rt-bulk-dialog .rt-line{
+  display:grid!important;grid-template-columns:17px minmax(0,1fr) minmax(86px,auto);
+  align-items:center;gap:11px;width:100%!important;min-width:0;min-height:56px;
+  padding:9px 12px!important;margin:0!important;border-bottom:1px solid #e6eaf1;
+  font-size:13px!important;line-height:1.4!important;cursor:pointer;background:#fff
+}
+#rt-bulk-dialog .rt-line:hover{background:#f7f9fd}
+#rt-bulk-dialog .rt-line:has(input:checked){background:#f0f5fd}
+#rt-bulk-dialog .rt-line>span{min-width:0;max-width:100%;overflow-wrap:break-word;word-break:normal;white-space:normal}
+#rt-bulk-dialog .rt-line>span:last-child{text-align:right;font-size:12px;color:#506399;font-variant-numeric:tabular-nums;white-space:nowrap}
+#rt-bulk-dialog .rt-line small{font-size:11px;font-weight:400;color:#667188}
+#rt-bulk-dialog .rt-change-fields .rt-field-control{padding:10px;border:1px solid #dfe4ee;border-radius:8px;background:#f8f9fc}
+#rt-bulk-dialog .rt-check-title{display:flex;align-items:center;gap:8px;font-weight:700;color:#344158}
+#rt-bulk-dialog .rt-result{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.5;max-height:24vh;overflow:auto}
+#rt-bulk-dialog .rt-result:not(:empty){padding:10px;background:#f3f6fc;border:1px solid #dce3ef;border-radius:7px}
+#rt-bulk-dialog .rt-bulk-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;padding-top:8px;border-top:1px solid #e6eaf1}
+#rt-bulk-dialog .rt-bulk-actions button{min-height:39px}
+#rt-bulk-dialog [data-id="preview"]{background:#edf1fa!important;color:#40558d!important}
+#rt-bulk-dialog [data-id="save"]{background:#25264a!important;color:#fff!important;border-color:#25264a!important}
+#rt-bulk-dialog .rt-note{font-size:11px;color:#667188;margin:0}
+@media(max-width:850px){
+ .rt-main .rt-template-panel .rt-templates{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #rt-bulk-dialog .rt-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #rt-bulk-dialog .rt-change-fields{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:560px){
+ .rt-main .rt-template-panel .rt-templates{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .rt-main .rt-template-panel .rt-field{grid-column:1/-1}
+ #rt-bulk-dialog .rt-bulk-body{padding:12px;gap:10px}
+ #rt-bulk-dialog .rt-bulk-head{padding:12px}
+ #rt-bulk-dialog .rt-bulk-head strong{font-size:15px}
+ #rt-bulk-dialog .rt-fields,#rt-bulk-dialog .rt-change-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #rt-bulk-dialog .rt-change-fields .rt-field-control:last-child{grid-column:1/-1}
+ #rt-bulk-dialog .rt-line{grid-template-columns:17px minmax(0,1fr);gap:7px;padding:8px!important}
+ #rt-bulk-dialog .rt-line>span:last-child{grid-column:2;text-align:left;white-space:normal}
+ #rt-bulk-dialog [data-id="count"]{margin-left:0;flex-basis:100%}
+ #rt-bulk-dialog .rt-bulk-actions button{flex:1 1 130px}
+}
 
   </style>
 </head>
@@ -703,15 +816,26 @@ body.itinerario-page {
           <!-- itinerario.js inserta aquí Edición masiva -->
         </div>
       </div>
-      <div class="rt-templates">
-        <div class="rt-template-title"><strong>Plantillas</strong><small>Itinerarios guardados</small></div>
-        <div class="rt-field">
-          <label for="sel-plantillas">Seleccionar itinerario guardado</label>
-          <select id="sel-plantillas"></select>
+      <details class="rt-template-panel">
+        <summary>Plantillas <small>Guardar o cargar itinerarios</small></summary>
+        <div class="rt-templates">
+          <p class="rt-template-warning">Atención: cargar una plantilla modifica el itinerario del grupo seleccionado. Elige expresamente cómo aplicarla.</p>
+          <div class="rt-field">
+            <label for="sel-plantillas">Seleccionar itinerario guardado</label>
+            <select id="sel-plantillas"></select>
+          </div>
+          <div class="rt-field">
+            <label for="rt-template-mode">Forma de cargar</label>
+            <select id="rt-template-mode">
+              <option value="">Seleccionar acción…</option>
+              <option value="agregar">Agregar actividades</option>
+              <option value="reemplazar">Reemplazar todas las actividades</option>
+            </select>
+          </div>
+          <button type="button" id="btnGuardarTpl" class="btn-add">💾 Guardar itinerario</button>
+          <button type="button" id="btnCargarTpl" class="btn-add">📥 Cargar itinerario</button>
         </div>
-        <button type="button" id="btnGuardarTpl" class="btn-add">💾 Guardar itinerario</button>
-        <button type="button" id="btnCargarTpl" class="btn-add">📥 Cargar itinerario</button>
-      </div>
+      </details>
     </section>
     <!-- Quick-Add -->
     <section id="quick-add" class="quick-add editor-itinerario-box">
@@ -1050,7 +1174,7 @@ body.itinerario-page {
       document.getElementById('encabezado').innerHTML = html;
       await import('./firebase-init.js');
       await import('./script.js');      // Header: usuario, reloj, botones
-      await import('./itinerario.js');  // Lógica de esta página
+      await import('./itinerario.js?v=20261212-2');  // Lógica de esta página
     })();
   </script>
 
