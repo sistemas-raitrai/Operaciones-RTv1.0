@@ -6082,9 +6082,17 @@ async function renderItinerario(rtDates = null) {
             );
           };
 
-        extra.appendChild(
-          btnRejectAll
-        );
+        const btnApproveAll=document.createElement('button');
+        btnApproveAll.type='button';
+        btnApproveAll.className='btn-aprobar-todo-dia';
+        btnApproveAll.textContent='✓ Aprobar día completo';
+        btnApproveAll.title='Aprueba el día y todas sus actividades en el borrador';
+        btnApproveAll.onclick=async e=>{
+          stopAll(e);
+          try{await handleApproveDayCompleto(fecha);}catch(err){rtToast('No se pudo aprobar el día: '+err.message,true);}
+        };
+        extra.appendChild(btnApproveAll);
+        extra.appendChild(btnRejectAll);
 
         controles.appendChild(
           extra
@@ -10757,6 +10765,21 @@ async function handleDateEdit(
 // Este botón solamente permite aplicar el mismo rechazo
 // a todas las actividades de un día de una sola vez.
 // —————————————————————————————————
+async function handleApproveDayCompleto(fecha) {
+  const grupoId=selectNum.value;
+  if(!grupoId||!revisionMode)return;
+  if(!confirm("¿Aprobar el día completo y todas sus actividades? Quedará en borrador hasta guardar la revisión."))return;
+  const snap=await getDoc(doc(db,"grupos",grupoId));
+  if(!snap.exists()||selectNum.value!==grupoId||!revisionMode)return;
+  const actividades=snap.data().itinerario?.[fecha];
+  if(!Array.isArray(actividades))return;
+  revisionDraft.dias.set(fecha,{estado:"ok",observacion:""});
+  actividades.forEach((act,idx)=>revisionDraft.actividades.set(keyRevisionActividad(fecha,idx),{fecha,idx,estado:"ok",observacion:"",actividad:act.actividad||"(actividad)"}));
+  actualizarTextoGuardarRevision();
+  await renderItinerario([fecha]);
+  rtToast("Día aprobado en borrador. Guarda la revisión para confirmar.");
+}
+
 async function handleRejectDayCompleto(
   fecha
 ) {
@@ -15119,6 +15142,21 @@ function rtInstallBulk(){
   (document.getElementById('btnToggleEdit')||btnHistorial).insertAdjacentElement('afterend',trigger);
   trigger.onclick=()=>rtOpenBulk().catch(e=>rtToast('No se pudo abrir: '+e.message,true));
 }
+function rtDraftKey(r){return JSON.stringify([r.g.id,r.fecha,r.idx]);}
+function rtDraftUpsert(map,r,delta){
+  const key=rtDraftKey(r), previous=map.get(key);
+  if(previous&&previous.dayFingerprint!==r.dayFingerprint)throw Error('La jornada cambió; vuelve a consultar.');
+  const patch={...(previous?.patch||{}),...delta};
+  for(const k of Object.keys(patch))if((r.a[k]??'')===patch[k])delete patch[k];
+  if(Object.keys(patch).length)map.set(key,{...r,patch});else map.delete(key);
+}
+function rtShiftEnd(start,oldStart,oldEnd){
+  const minutes=s=>/^([01]\d|2[0-3]):[0-5]\d$/.test(s||'')?Number(s.slice(0,2))*60+Number(s.slice(3)):NaN;
+  const a=minutes(start),b=minutes(oldStart),c=minutes(oldEnd);
+  if(!Number.isFinite(a+b+c))throw Error('No se puede conservar la duración: falta un horario válido.');
+  const e=(a+(c-b+1440)%1440)%1440;
+  return String(Math.floor(e/60)).padStart(2,'0')+':'+String(e%60).padStart(2,'0');
+}
 async function rtOpenBulk(){
   if(revisionMode){rtToast('Sal del modo revisión antes de editar masivamente.',true);return;}
   if(document.getElementById('rt-bulk-dialog'))return;
@@ -15128,16 +15166,19 @@ async function rtOpenBulk(){
   <div class="rt-bulk-head"><div><strong>Edición masiva de itinerarios</strong><small>Selecciona grupos y revisa los cambios antes de guardarlos</small></div><button type="button" data-id="close">Cerrar ×</button></div>
   <div class="rt-bulk-body">
     <div data-id="status" role="status">Cargando grupos del año operativo…</div>
-    <p class="rt-section-title">1. Buscar actividad</p>
+    <div class="rt-selection-tools"><label class="rt-field-control">Modo de edición<select data-id="mode"><option value="actividad">Por actividad / bloques</option><option value="jornada">Por jornada / matriz</option></select></label><strong data-id="draftCount"></strong></div>
+    <p class="rt-section-title">1. Buscar actividad o jornada</p>
     <div class="rt-fields">
       <label class="rt-field-control">Destino<select data-id="dest"></select></label>
-      <label class="rt-field-control">Actividad<input data-id="searchAct" placeholder="Filtrar actividad"><select data-id="act"></select></label>
+      <label class="rt-field-control" data-id="activityFilter">Actividad<input data-id="searchAct" placeholder="Filtrar actividad"><select data-id="act"></select></label>
       <label class="rt-field-control">Fecha<select data-id="date"></select></label>
       <label class="rt-field-control">Grupo o negocio<input data-id="search" placeholder="Buscar colegio o número"></label>
     </div>
     <p class="rt-section-title">2. Seleccionar actividades</p>
-    <div class="rt-selection-tools"><button type="button" data-id="visible">Seleccionar visibles</button><button type="button" data-id="all">Todos los resultados</button><button type="button" data-id="clear">Limpiar</button><strong data-id="count"></strong></div>
+    <div class="rt-selection-tools" data-id="selectTools"><button type="button" data-id="visible">Seleccionar visibles</button><button type="button" data-id="all">Todos los resultados</button><button type="button" data-id="clear">Limpiar</button><strong data-id="count"></strong></div>
+    <label class="rt-check-title"><input type="checkbox" data-id="keepDuration"> Mantener duración original al cambiar inicio</label>
     <div data-id="rows"></div>
+    <div data-id="blockFields">
     <p class="rt-section-title">3. Modificar únicamente los campos marcados</p>
     <div class="rt-fields rt-change-fields">
       <label class="rt-field-control"><span class="rt-check-title"><input type="checkbox" data-id="cStart"> Hora inicio</span><input type="time" data-id="start"></label>
@@ -15145,32 +15186,75 @@ async function rtOpenBulk(){
       <label class="rt-field-control"><span class="rt-check-title"><input type="checkbox" data-id="cAct"> Reemplazar actividad</span><select data-id="replacement"></select></label>
       <label class="rt-field-control"><span class="rt-check-title"><input type="checkbox" data-id="cName"> Nombre personalizado</span><input data-id="newName" maxlength="160" placeholder="Vacío = quitar nombre personalizado"><small>Solo cambia cómo se muestra en este editor; conserva el servicio.</small></label>
     </div>
-    <p class="rt-note">Se mantienen fechas, pasajeros, notas y otras actividades. Los cambios vuelven a revisión pendiente.</p>
+    <button type="button" data-id="apply">Añadir cambios seleccionados al borrador</button>
+    </div>
+    <details class="rt-draft-panel" data-id="draftPanel"><summary>Ver cambios acumulados</summary><div data-id="draftRows"></div><button type="button" data-id="resetDraft">Descartar todo el borrador</button></details>
+    <p class="rt-note">Puedes cambiar actividad, fecha o modo sin perder el borrador. Nada se guarda hasta confirmar.</p>
     <div data-id="result" class="rt-result" role="status"></div>
-    <div class="rt-bulk-actions"><button type="button" data-id="preview">Revisar cambios</button><button type="button" data-id="save" disabled>Confirmar y guardar</button></div>
+    <div class="rt-bulk-actions"><button type="button" data-id="preview">Revisar planificación completa</button><button type="button" data-id="save" disabled>Confirmar y guardar</button></div>
   </div>`;
   document.body.append(d);d.showModal();
   const q=id=>d.querySelector('[data-id="'+id+'"]');
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  let busy=false,groups=[],rows=[],selected=new Set(),plans=[],services=[],generation=0,loadingDest=false;
+  let busy=false,groups=[],rows=[],selected=new Set(),plans=[],services=[],generation=0,loadingDest=false,finished=false;
+  const draftMap=new Map();
+  const effective=r=>({...r.a,...(draftMap.get(rtDraftKey(r))?.patch||{})});
+  const isMatrix=()=>q('mode').value==='jornada';
   const catalogCache=new Map();
   const catalogFor=g=>{const key=JSON.stringify([getAnoTarifaGrupo(g),K(g.destino)]);if(!catalogCache.has(key))catalogCache.set(key,getServiciosMaps(g.destino,g).catch(e=>{catalogCache.delete(key);throw e;}));return catalogCache.get(key);};
   const setOptions=(el,options)=>{el.replaceChildren(...options.map(([v,t])=>new Option(t,v)));};
   const invalidate=()=>{plans=[];q('save').disabled=true;q('result').textContent='';};
-  const close=()=>{if(!busy){d.close();d.remove();}};
+  const close=()=>{if(!busy&&(!draftMap.size||confirm('Hay '+draftMap.size+' cambios sin guardar. ¿Descartar el borrador?'))){d.close();d.remove();}};
+  function drawDraft(){
+    q('draftCount').textContent=draftMap.size+' cambios sin guardar';
+    q('draftPanel').querySelector('summary').textContent='Ver cambios acumulados ('+draftMap.size+')';
+    q('draftRows').innerHTML=[...draftMap.values()].map((r,i)=>'<div class="rt-draft-line"><span><strong>'+esc(r.g.numeroNegocio)+' · '+esc(r.g.nombreGrupo)+'</strong><br>'+esc(r.fecha)+' · '+esc(rtNombreVisible(r.a))+' '+esc(r.a.horaInicio)+'–'+esc(r.a.horaFin)+' → '+esc(rtNombreVisible(effective(r)))+' '+esc(effective(r).horaInicio)+'–'+esc(effective(r).horaFin)+'</span><button type="button" data-undo="'+i+'">Quitar</button></div>').join('')||'<p>Sin cambios acumulados.</p>';
+    const keys=[...draftMap.keys()];
+    q('draftRows').querySelectorAll('[data-undo]').forEach(el=>el.onclick=()=>{draftMap.delete(keys[Number(el.dataset.undo)]);invalidate();draw();drawDraft();});
+    q('resetDraft').disabled=!draftMap.size;
+  }
+  function updateMode(){
+    q('activityFilter').hidden=isMatrix();q('selectTools').hidden=isMatrix();q('blockFields').hidden=isMatrix();
+    selected.clear();invalidate();draw();
+  }
+  q('resetDraft').onclick=()=>{if(draftMap.size&&confirm('¿Descartar todos los cambios del borrador?')){draftMap.clear();invalidate();draw();drawDraft();}};
+  q('mode').onchange=updateMode;
   q('close').onclick=close;d.addEventListener('cancel',e=>{e.preventDefault();close();});
-  function matches(){return rows.filter(r=>r.key===q('act').value);}
+  function matches(){return isMatrix()?rows:rows.filter(r=>r.key===q('act').value);}
   function visible(){return matches().filter(r=>(!q('date').value||r.fecha===q('date').value)&&K(r.g.nombreGrupo+' '+r.g.numeroNegocio).includes(K(q('search').value)));}
+  function drawMatrix(){
+    if(!q('date').value){q('rows').innerHTML='<p class="rt-matrix-empty">Selecciona una fecha para planificar la jornada.</p>';return;}
+    const list=visible();
+    if(!list.length){q('rows').textContent='Sin actividades para esta jornada.';return;}
+    const columns=new Map(),sets=new Map();
+    for(const r of list){if(!columns.has(r.key))columns.set(r.key,r.resolved.pack?.nombre||r.a.servicioNombre||r.a.actividad);if(!sets.has(r.g.id))sets.set(r.g.id,[]);sets.get(r.g.id).push(r);}
+    const cols=[...columns].sort((a,b)=>a[1].localeCompare(b[1],'es'));
+    q('rows').innerHTML='<table class="rt-matrix"><thead><tr><th>Grupo</th>'+cols.map(([,name])=>'<th>'+esc(name)+'</th>').join('')+'</tr></thead><tbody>'+[...sets.values()].map(rs=>'<tr><th>'+esc(rs[0].g.numeroNegocio)+' · '+esc(rs[0].g.nombreGrupo)+'<br><small>'+esc(rs[0].g.destino)+'</small></th>'+cols.map(([key])=>'<td>'+rs.filter(r=>r.key===key).map(r=>{const a=effective(r),changed=draftMap.has(rtDraftKey(r));return '<div class="rt-matrix-cell '+(changed?'rt-changed':'')+'"><label>Inicio<input aria-label="Inicio '+esc(r.a.actividad)+'" type="time" data-matrix-id="'+r.id+'" data-time="horaInicio" value="'+esc(a.horaInicio)+'"></label><label>Término<input aria-label="Término '+esc(r.a.actividad)+'" type="time" data-matrix-id="'+r.id+'" data-time="horaFin" value="'+esc(a.horaFin)+'"></label>'+(changed?'<small>Antes: '+esc(r.a.horaInicio)+' – '+esc(r.a.horaFin)+'</small>':'')+'</div>';}).join('')+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+    q('rows').querySelectorAll('[data-matrix-id]').forEach(el=>el.onchange=()=>{
+      const r=rows.find(x=>x.id===Number(el.dataset.matrixId));if(!r)return;
+      const value=el.value, field=el.dataset.time,old=effective(r);
+      try{if(!value)throw Error('Ingresa una hora válida.');
+        const delta={[field]:value};
+        if(field==='horaInicio'&&q('keepDuration').checked)delta.horaFin=rtShiftEnd(value,old.horaInicio,old.horaFin);
+        rtDraftUpsert(draftMap,r,delta);invalidate();drawDraft();
+        const cell=el.closest('.rt-matrix-cell');
+        if(cell){cell.classList.toggle('rt-changed',draftMap.has(rtDraftKey(r)));const end=cell.querySelector('[data-time="horaFin"]');if(end&&delta.horaFin)end.value=delta.horaFin;let note=cell.querySelector('small');if(draftMap.has(rtDraftKey(r))){if(!note){note=document.createElement('small');cell.append(note);}note.textContent='Antes: '+(r.a.horaInicio||'')+' – '+(r.a.horaFin||'');}else note?.remove();}
+      }catch(e){el.value=old[field]||'';rtToast(e.message,true);}
+    });
+  }
   function draw(){
+    if(isMatrix()){drawMatrix();return;}
     const list=visible(),dates=[...new Set(list.map(r=>r.fecha))].sort(sortDiasItinerario);
-    q('rows').innerHTML=dates.map(f=>{const rs=list.filter(r=>r.fecha===f);return '<div class="rt-date"><label><input type="checkbox" data-date="'+esc(f)+'" '+(rs.every(r=>selected.has(r.id))?'checked':'')+'> '+esc(formatDiaItinerario(f))+' · '+rs.length+' actividades</label></div>'+rs.map(r=>'<label class="rt-line"><input type="checkbox" data-row="'+r.id+'" '+(selected.has(r.id)?'checked':'')+'><span style="flex:1">'+esc(r.g.numeroNegocio)+' · '+esc(r.g.nombreGrupo)+'<br><small>'+esc(rtNombreVisible(r.a))+' · '+esc(r.g.destino)+' · '+esc(r.a.pasajeros??r.g.cantidadgrupo??'—')+' pax</small></span><span>'+esc(r.a.horaInicio)+' – '+esc(r.a.horaFin)+'</span></label>').join('');}).join('')||'Sin coincidencias.';
+    q('rows').innerHTML=dates.map(f=>{const rs=list.filter(r=>r.fecha===f);return '<div class="rt-date"><label><input type="checkbox" data-date="'+esc(f)+'" '+(rs.every(r=>selected.has(r.id))?'checked':'')+'> '+esc(formatDiaItinerario(f))+' · '+rs.length+' actividades</label></div>'+rs.map(r=>'<label class="rt-line"><input type="checkbox" data-row="'+r.id+'" '+(selected.has(r.id)?'checked':'')+'><span style="flex:1">'+esc(r.g.numeroNegocio)+' · '+esc(r.g.nombreGrupo)+'<br><small>'+esc(rtNombreVisible(effective(r)))+(draftMap.has(rtDraftKey(r))?' · BORRADOR':'')+' · '+esc(r.g.destino)+' · '+esc(r.a.pasajeros??r.g.cantidadgrupo??'—')+' pax</small></span><span>'+esc(effective(r).horaInicio)+' – '+esc(effective(r).horaFin)+'</span></label>').join('');}).join('')||'Sin coincidencias.';
     q('count').textContent=selected.size+' seleccionadas / '+matches().length+' actividades';
     q('rows').querySelectorAll('[data-row]').forEach(el=>el.onchange=()=>{el.checked?selected.add(Number(el.dataset.row)):selected.delete(Number(el.dataset.row));invalidate();draw();});
     q('rows').querySelectorAll('[data-date]').forEach(el=>el.onchange=()=>{list.filter(r=>r.fecha===el.dataset.date).forEach(r=>el.checked?selected.add(r.id):selected.delete(r.id));invalidate();draw();});
   }
   function chooseActivity(){
     selected.clear();invalidate();
-    setOptions(q('date'),[['','Todas las fechas'],...[...new Set(matches().map(r=>r.fecha))].sort(sortDiasItinerario).map(f=>[f,formatDiaItinerario(f)])]);
+    const oldDate=q('date').value;
+    setOptions(q('date'),[['','Todas las fechas'],...[...new Set(rows.map(r=>r.fecha))].sort(sortDiasItinerario).map(f=>[f,formatDiaItinerario(f)])]);
+    if([...q('date').options].some(o=>o.value===oldDate))q('date').value=oldDate;
     draw();
   }
   function actOptions(){
@@ -15221,16 +15305,16 @@ async function rtOpenBulk(){
     }finally{if(gen===generation)loadingDest=false;}
   }
   q('dest').onchange=()=>destination().catch(e=>rtToast(e.message,true));q('searchAct').oninput=actOptions;q('act').onchange=chooseActivity;
-  q('date').onchange=()=>{invalidate();draw();};q('search').oninput=()=>{invalidate();draw();};
+  q('date').onchange=()=>{selected.clear();invalidate();draw();};q('search').oninput=()=>{invalidate();draw();};
   q('visible').onclick=()=>{visible().forEach(r=>selected.add(r.id));invalidate();draw();};
-  q('all').onclick=()=>{matches().forEach(r=>selected.add(r.id));invalidate();draw();};
+  q('all').onclick=()=>{matches().filter(r=>!q('date').value||r.fecha===q('date').value).forEach(r=>selected.add(r.id));invalidate();draw();};
   q('clear').onclick=()=>{selected.clear();invalidate();draw();};
   for(const id of ['cStart','cEnd','start','end','replacement'])q(id).onchange=invalidate;
   q('newName').oninput=invalidate;
   q('cName').onchange=()=>{if(q('cName').checked)q('cAct').checked=false;invalidate();};
   q('cAct').onchange=()=>{if(q('cAct').checked)q('cName').checked=false;invalidate();};
-  q('preview').onclick=async()=>{
-    if(busy||loadingDest)return;invalidate();
+  q('apply').onclick=()=>{
+    if(busy||loadingDest||finished)return;invalidate();
     try{
       const list=matches().filter(r=>selected.has(r.id));
       if(!list.length)throw Error('Selecciona actividades.');
@@ -15242,18 +15326,34 @@ async function rtOpenBulk(){
       const customName=q('newName').value.trim().toUpperCase();
       const draft=list.map(r=>{
         const patch={};
-        if(q('cStart').checked)patch.horaInicio=q('start').value;
+        if(q('cStart').checked){patch.horaInicio=q('start').value;if(q('keepDuration').checked&&!q('cEnd').checked){const old=effective(r);patch.horaFin=rtShiftEnd(patch.horaInicio,old.horaInicio,old.horaFin);}}
         if(q('cEnd').checked)patch.horaFin=q('end').value;
         if(sv)Object.assign(patch,{actividad:sv.nombre,servicioId:sv.id,servicioNombre:sv.nombre,servicioDestino:sv.destino,actividadNombrePersonalizado:''});
         if(q('cName').checked)patch.actividadNombrePersonalizado=customName;
         return {...r,patch};
-      }).filter(r=>Object.entries(r.patch).some(([k,v])=>(r.a[k]??'')!==v));
-      if(!draft.length)throw Error('No hay cambios distintos de los actuales.');
-      if(sv&&draft.some(r=>getAnoTarifaGrupo(r.g)!==sv.anoTarifa))throw Error('El catálogo de servicio no corresponde al año de todos los grupos.');
-      plans=draft;
-      q('result').textContent=plans.map(r=>{const next={...r.a,...r.patch};const overlaps=(r.g.itinerario[r.fecha]||[]).map((a,i)=>({...a,...(plans.find(p=>p.g.id===r.g.id&&p.fecha===r.fecha&&p.idx===i)?.patch||{})})).filter((a,i)=>i!==r.idx&&rtOverlap(next,a));return r.g.numeroNegocio+' · '+r.g.nombreGrupo+' · '+r.fecha+'\n'+rtNombreVisible(r.a)+' '+r.a.horaInicio+'–'+r.a.horaFin+' → '+rtNombreVisible(next)+' '+next.horaInicio+'–'+next.horaFin+(overlaps.length?' ⚠ Posible superposición: '+overlaps.map(a=>a.actividad).join(', '):'');}).join('\n\n');
-      q('save').disabled=false;
+      });
+      // Validate all before applying any changes to the local draft.
+      const nextMap=new Map(draftMap);
+      for(const r of draft)rtDraftUpsert(nextMap,r,r.patch);
+      draftMap.clear();for(const [key,r] of nextMap)draftMap.set(key,r);
+      selected.clear();draw();drawDraft();
+      rtToast('Cambios incorporados al borrador. Aún no se guardan.');
     }catch(e){q('result').textContent=e.message;}
+  };
+  q('preview').onclick=()=>{
+    if(busy||loadingDest||finished)return;invalidate();
+    if(!draftMap.size){q('result').textContent='Primero incorpora cambios al borrador.';return;}
+    plans=[...draftMap.values()];
+    const days=new Map();
+    for(const r of plans){const k=JSON.stringify([r.g.id,r.fecha]);if(!days.has(k))days.set(k,{g:r.g,fecha:r.fecha});}
+    q('result').textContent=[...days.values()].map(({g,fecha})=>{
+      const original=g.itinerario[fecha]||[];
+      const acts=original.map((a,idx)=>{const p=draftMap.get(JSON.stringify([g.id,fecha,idx]));return {a:{...a,...(p?.patch||{})},old:a,changed:!!p,idx};}).sort((a,b)=>String(a.a.horaInicio||'').localeCompare(String(b.a.horaInicio||'')));
+      const conflicts=[];
+      for(let i=0;i<acts.length;i++)for(let j=i+1;j<acts.length;j++)if((acts[i].changed||acts[j].changed)&&rtOverlap(acts[i].a,acts[j].a))conflicts.push(rtNombreVisible(acts[i].a)+' / '+rtNombreVisible(acts[j].a));
+      return g.numeroNegocio+' · '+g.nombreGrupo+' · '+fecha+'\n'+acts.map(x=>(x.changed?'✓ ':'  ')+(x.a.horaInicio||'--:--')+'–'+(x.a.horaFin||'--:--')+' · '+rtNombreVisible(x.a)+(x.changed?' (antes: '+rtNombreVisible(x.old)+' '+x.old.horaInicio+'–'+x.old.horaFin+')':'')).join('\n')+(conflicts.length?'\n⚠ Posibles superposiciones: '+conflicts.join('; '):'');
+    }).join('\n\n');
+    q('save').disabled=false;
   };
   q('save').onclick=async()=>{
     if(busy||!plans.length||!confirm('¿Guardar '+plans.length+' modificaciones? Revisa las advertencias antes de continuar.'))return;
@@ -15269,11 +15369,12 @@ async function rtOpenBulk(){
     q('status').textContent='Operación finalizada: '+ok.length+' actividades guardadas; '+errors.length+' sin guardar.';
     q('result').textContent=[...ok.map(r=>'✓ '+r.g.numeroNegocio+' · '+r.fecha+' · '+r.a.actividad),...errors.map(({r,msg})=>'⚠ '+r.g.numeroNegocio+' · '+r.fecha+' · '+msg),...warnings.map(w=>'⚠ Guardado, revisar alerta: '+w)].join('\n');
     rtToast(q('status').textContent+(warnings.length?' · '+warnings.length+' alertas por revisar.':''),!!(errors.length||warnings.length));
-    plans=[];busy=false;controls.forEach(el=>el.disabled=false);q('save').disabled=true;
+    plans=[];busy=false;finished=true;draftMap.clear();controls.forEach(el=>el.disabled=true);q('close').disabled=false;q('draftCount').textContent=ok.length+' guardadas · '+errors.length+' sin guardar';q('save').disabled=true;
     // No permitir repetir una operación ya aplicada sobre resultados desactualizados.
     q('preview').disabled=true;q('visible').disabled=true;q('all').disabled=true;
     q('dest').disabled=true;q('act').disabled=true;q('searchAct').disabled=true;
     q('close').textContent='Cerrar / volver a consultar';
+    if(errors.length)q('result').textContent+='\n\nLos cambios sin guardar deben consultarse nuevamente antes de reintentar.';
   };
   try{groups=await getGruposAnoOperativo();if(!d.isConnected)return;
     const dests=new Map();
@@ -15284,7 +15385,7 @@ async function rtOpenBulk(){
     }
     setOptions(q('dest'),[['','Selecciona destino'],...[...dests].sort((a,b)=>a[1].localeCompare(b[1],'es'))]);
     q('dest').value=K(groups.find(g=>g.id===selectNum.value)?.destino);
-    await destination();
+    await destination();drawDraft();
   }catch(e){q('status').textContent='No se pudo consultar: '+e.message;}
 }
 
