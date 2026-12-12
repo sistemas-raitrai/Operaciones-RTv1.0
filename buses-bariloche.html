@@ -17,6 +17,7 @@ main{max-width:1340px;margin:auto;padding:18px;display:grid;gap:16px}
 label{display:grid;gap:5px;font-weight:600;font-size:12px;color:var(--navy)}
 input,select,textarea,button{font:inherit}input,select,textarea{width:100%;padding:9px;border:1px solid #cbd1df;border-radius:7px;background:#fff;color:var(--navy);min-width:0}
 textarea{resize:vertical}button{border:1px solid var(--border);color:var(--navy);background:white;padding:9px 13px;border-radius:8px;cursor:pointer;font-weight:650}
+.manual-pdf{display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--border);color:var(--navy);background:#fff;padding:9px 13px;border-radius:8px;text-decoration:none;font-weight:650}.manual-pdf:hover{background:#eef0f6}.manual-pdf:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 button.primary,button.active{background:var(--navy);border-color:var(--navy);color:#fff}button:disabled{opacity:.45;cursor:default}
 .tabs button{min-width:95px}.muted,small{color:#646b80}.status{min-height:22px;font-size:13px}.error{color:#a42222}.ok{color:#176b46}.warn{color:#a45e05}
 .scroll{overflow:auto}table{width:100%;border-collapse:collapse;font-size:13px}th,td{border-bottom:1px solid var(--border);padding:9px;text-align:left;vertical-align:top}th{background:#eef0f6;white-space:normal}td{overflow-wrap:anywhere}.actions{white-space:nowrap}.actions button{font-size:12px;padding:5px 8px}
@@ -38,7 +39,7 @@ button.primary,button.active{background:var(--navy);border-color:var(--navy);col
 <div class="row between">
 <label>Fecha<input id="fechaMov" type="date" required></label>
 <div class="row tabs" aria-label="Turno"><button data-turno="manana">Mañana</button><button data-turno="tarde">Tarde</button><button data-turno="noche">Noche</button></div>
-<div class="row"><button id="save" class="primary">Guardar planificación</button><button id="pdf">PDF / Imprimir</button><button id="excel">Excel</button><button id="whats">Copiar WhatsApp</button></div>
+<div class="row"><button id="save" class="primary">Guardar planificación</button><button id="pdf">PDF / Imprimir</button><a class="manual-pdf" href="./Planilla-buses-Bariloche-v6.pdf" download="Planilla-buses-Bariloche.pdf">Planilla manual PDF</a><button id="excel">Excel</button><button id="whats">Copiar WhatsApp</button></div>
 </div>
 <div id="status" class="status" role="status" aria-live="polite"></div>
 <div id="summary" class="muted"></div>
