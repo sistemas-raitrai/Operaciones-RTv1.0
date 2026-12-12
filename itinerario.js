@@ -6392,7 +6392,7 @@ async function renderItinerario(rtDates = null) {
                 <strong>
                   ${escapeHTMLAlertas(rtNombreVisible(act,visibleName))}
                 </strong>
-                ${act.actividadNombrePersonalizado && K(act.actividadNombrePersonalizado)!==K(visibleName) ? '<br><small>Servicio: '+escapeHTMLAlertas(visibleName)+'</small>' : ''}
+
               </p>
 
               <p>
@@ -15055,7 +15055,7 @@ function rtFingerprint(value) {
     ? Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])) : v);
 }
 function rtNombreVisible(a, fallback='') {
-  return String(a?.actividadNombrePersonalizado || fallback || a?.actividad || '').trim();
+  return String(fallback || a?.actividad || '').trim();
 }
 function rtDestParts(destino) {
   return [...new Set(String(destino||'').split(/\s+Y\s+/i).map(K).filter(Boolean))];
@@ -15157,6 +15157,34 @@ function rtShiftEnd(start,oldStart,oldEnd){
   const e=(a+(c-b+1440)%1440)%1440;
   return String(Math.floor(e/60)).padStart(2,'0')+':'+String(e%60).padStart(2,'0');
 }
+function rtTimeMinutes(value){
+  const t=String(value||'');
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(t)?Number(t.slice(0,2))*60+Number(t.slice(3)):null;
+}
+function rtTimeHHMM(m){
+  m=((Math.round(m)%1440)+1440)%1440;
+  return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+}
+function rtTimelineInterval(a){
+  const start=rtTimeMinutes(a.horaInicio),end=rtTimeMinutes(a.horaFin);
+  if(start===null||end===null)return null;
+  return {start,end:end<start?end+1440:end};
+}
+function rtTimelineMove(interval,delta,resize=false){
+  if(resize){
+    // A single itinerary occurrence cannot represent 24 hours or more.
+    const end=Math.min(interval.start+1439,Math.max(interval.start+1,Math.round((interval.end+delta)/30)*30));
+    return {horaFin:rtTimeHHMM(end)};
+  }
+  const start=Math.max(0,Math.min(1410,Math.round((interval.start+delta)/30)*30));
+  return {horaInicio:rtTimeHHMM(start),horaFin:rtTimeHHMM(start+interval.end-interval.start)};
+}
+function rtTimelineColor(key){
+  const palette=['#506399','#27786b','#a05d22','#734b91','#32638a','#9a4258','#5b7337','#395b83','#805d38'];
+  let hash=0;for(const c of String(key))hash=(Math.imul(hash,31)+c.charCodeAt(0))>>>0;
+  return palette[hash%palette.length];
+}
+
 async function rtOpenBulk(){
   if(revisionMode){rtToast('Sal del modo revisión antes de editar masivamente.',true);return;}
   if(document.getElementById('rt-bulk-dialog'))return;
@@ -15166,7 +15194,7 @@ async function rtOpenBulk(){
   <div class="rt-bulk-head"><div><strong>Edición masiva de itinerarios</strong><small>Selecciona grupos y revisa los cambios antes de guardarlos</small></div><button type="button" data-id="close">Cerrar ×</button></div>
   <div class="rt-bulk-body">
     <div data-id="status" role="status">Cargando grupos del año operativo…</div>
-    <div class="rt-selection-tools"><label class="rt-field-control">Modo de edición<select data-id="mode"><option value="actividad">Por actividad / bloques</option><option value="jornada">Por jornada / matriz</option></select></label><strong data-id="draftCount"></strong></div>
+    <div class="rt-selection-tools"><label class="rt-field-control">Modo de edición<select data-id="mode"><option value="actividad">Cambio masivo de horarios</option><option value="jornada">Edición por bloques de jornada</option></select></label><strong data-id="draftCount"></strong></div>
     <p class="rt-section-title">1. Buscar actividad o jornada</p>
     <div class="rt-fields">
       <label class="rt-field-control">Destino<select data-id="dest"></select></label>
@@ -15176,7 +15204,8 @@ async function rtOpenBulk(){
     </div>
     <p class="rt-section-title">2. Seleccionar actividades</p>
     <div class="rt-selection-tools" data-id="selectTools"><button type="button" data-id="visible">Seleccionar visibles</button><button type="button" data-id="all">Todos los resultados</button><button type="button" data-id="clear">Limpiar</button><strong data-id="count"></strong></div>
-    <label class="rt-check-title"><input type="checkbox" data-id="keepDuration"> Mantener duración original al cambiar inicio</label>
+    <label class="rt-check-title" data-id="durationToggle"><input type="checkbox" data-id="keepDuration"> Mantener duración original al cambiar inicio</label>
+    <div data-id="matrixTools" hidden class="rt-tl-tools"><small>Arrastra horizontalmente en pasos de 30 min · extremo derecho: duración · doble clic o Enter: horario exacto. Borde rojo = posible superposición.</small></div>
     <div data-id="rows"></div>
     <div data-id="blockFields">
     <p class="rt-section-title">3. Modificar únicamente los campos marcados</p>
@@ -15184,7 +15213,6 @@ async function rtOpenBulk(){
       <label class="rt-field-control"><span class="rt-check-title"><input type="checkbox" data-id="cStart"> Hora inicio</span><input type="time" data-id="start"></label>
       <label class="rt-field-control"><span class="rt-check-title"><input type="checkbox" data-id="cEnd"> Hora término</span><input type="time" data-id="end"></label>
       <label class="rt-field-control"><span class="rt-check-title"><input type="checkbox" data-id="cAct"> Reemplazar actividad</span><select data-id="replacement"></select></label>
-      <label class="rt-field-control"><span class="rt-check-title"><input type="checkbox" data-id="cName"> Nombre personalizado</span><input data-id="newName" maxlength="160" placeholder="Vacío = quitar nombre personalizado"><small>Solo cambia cómo se muestra en este editor; conserva el servicio.</small></label>
     </div>
     <button type="button" data-id="apply">Añadir cambios seleccionados al borrador</button>
     </div>
@@ -15214,7 +15242,7 @@ async function rtOpenBulk(){
     q('resetDraft').disabled=!draftMap.size;
   }
   function updateMode(){
-    q('activityFilter').hidden=isMatrix();q('selectTools').hidden=isMatrix();q('blockFields').hidden=isMatrix();
+    d.querySelector('.rt-tl-exact')?.remove();q('activityFilter').hidden=isMatrix();q('selectTools').hidden=isMatrix();q('blockFields').hidden=isMatrix();q('matrixTools').hidden=!isMatrix();q('durationToggle').hidden=isMatrix();
     selected.clear();invalidate();draw();
   }
   q('resetDraft').onclick=()=>{if(draftMap.size&&confirm('¿Descartar todos los cambios del borrador?')){draftMap.clear();invalidate();draw();drawDraft();}};
@@ -15222,28 +15250,93 @@ async function rtOpenBulk(){
   q('close').onclick=close;d.addEventListener('cancel',e=>{e.preventDefault();close();});
   function matches(){return isMatrix()?rows:rows.filter(r=>r.key===q('act').value);}
   function visible(){return matches().filter(r=>(!q('date').value||r.fecha===q('date').value)&&K(r.g.nombreGrupo+' '+r.g.numeroNegocio).includes(K(q('search').value)));}
-  function drawMatrix(){
-    if(!q('date').value){q('rows').innerHTML='<p class="rt-matrix-empty">Selecciona una fecha para planificar la jornada.</p>';return;}
-    const list=visible();
-    if(!list.length){q('rows').textContent='Sin actividades para esta jornada.';return;}
-    const columns=new Map(),sets=new Map();
-    for(const r of list){if(!columns.has(r.key))columns.set(r.key,r.resolved.pack?.nombre||r.a.servicioNombre||r.a.actividad);if(!sets.has(r.g.id))sets.set(r.g.id,[]);sets.get(r.g.id).push(r);}
-    const cols=[...columns].sort((a,b)=>a[1].localeCompare(b[1],'es'));
-    q('rows').innerHTML='<table class="rt-matrix"><thead><tr><th>Grupo</th>'+cols.map(([,name])=>'<th>'+esc(name)+'</th>').join('')+'</tr></thead><tbody>'+[...sets.values()].map(rs=>'<tr><th>'+esc(rs[0].g.numeroNegocio)+' · '+esc(rs[0].g.nombreGrupo)+'<br><small>'+esc(rs[0].g.destino)+'</small></th>'+cols.map(([key])=>'<td>'+rs.filter(r=>r.key===key).map(r=>{const a=effective(r),changed=draftMap.has(rtDraftKey(r));return '<div class="rt-matrix-cell '+(changed?'rt-changed':'')+'"><label>Inicio<input aria-label="Inicio '+esc(r.a.actividad)+'" type="time" data-matrix-id="'+r.id+'" data-time="horaInicio" value="'+esc(a.horaInicio)+'"></label><label>Término<input aria-label="Término '+esc(r.a.actividad)+'" type="time" data-matrix-id="'+r.id+'" data-time="horaFin" value="'+esc(a.horaFin)+'"></label>'+(changed?'<small>Antes: '+esc(r.a.horaInicio)+' – '+esc(r.a.horaFin)+'</small>':'')+'</div>';}).join('')+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
-    q('rows').querySelectorAll('[data-matrix-id]').forEach(el=>el.onchange=()=>{
-      const r=rows.find(x=>x.id===Number(el.dataset.matrixId));if(!r)return;
-      const value=el.value, field=el.dataset.time,old=effective(r);
-      try{if(!value)throw Error('Ingresa una hora válida.');
-        const delta={[field]:value};
-        if(field==='horaInicio'&&q('keepDuration').checked)delta.horaFin=rtShiftEnd(value,old.horaInicio,old.horaFin);
-        rtDraftUpsert(draftMap,r,delta);invalidate();drawDraft();
-        const cell=el.closest('.rt-matrix-cell');
-        if(cell){cell.classList.toggle('rt-changed',draftMap.has(rtDraftKey(r)));const end=cell.querySelector('[data-time="horaFin"]');if(end&&delta.horaFin)end.value=delta.horaFin;let note=cell.querySelector('small');if(draftMap.has(rtDraftKey(r))){if(!note){note=document.createElement('small');cell.append(note);}note.textContent='Antes: '+(r.a.horaInicio||'')+' – '+(r.a.horaFin||'');}else note?.remove();}
-      }catch(e){el.value=old[field]||'';rtToast(e.message,true);}
+  let timelineViewKey='';
+  function drawTimeline(){
+    const host=q('rows'),fecha=q('date').value;
+    if(!fecha){host.innerHTML='<p class="rt-matrix-empty">Selecciona una fecha para planificar la jornada.</p>';timelineViewKey='';return;}
+    const list=visible(), viewKey=q('dest').value+'|'+fecha;
+    if(!list.length){host.textContent='Sin actividades para esta jornada.';timelineViewKey='';return;}
+    const scroll=timelineViewKey===viewKey?{left:host.scrollLeft,top:host.scrollTop}:null;
+    timelineViewKey=viewKey;
+    const sets=new Map();
+    for(const r of list){if(!sets.has(r.g.id))sets.set(r.g.id,[]);sets.get(r.g.id).push(r);}
+    const valid=list.map(r=>rtTimelineInterval(effective(r))).filter(Boolean);
+    const maxEnd=Math.max(1440,...valid.map(i=>i.end));
+    const slots=Math.ceil(maxEnd/30),slotPx=64,width=slots*slotPx,px=slotPx/30;
+    const ticks=Array.from({length:slots},(_,i)=>'<span class="rt-tl-tick">'+rtTimeHHMM(i*30)+(i*30===1440?' +1':'')+'</span>').join('');
+    const rowsHTML=[...sets.values()].map(rs=>{
+      const lanes=[],items=[],invalid=[];
+      const sorted=rs.map(r=>({r,interval:rtTimelineInterval(effective(r))})).sort((a,b)=>(a.interval?.start??Infinity)-(b.interval?.start??Infinity));
+      for(const {r,interval} of sorted){
+        if(!interval){invalid.push(r);continue;}
+        let lane=lanes.findIndex(end=>end<=interval.start);
+        if(lane<0)lane=lanes.length;
+        lanes[lane]=Math.max(interval.end,interval.start+5);
+        const conflict=sorted.some(x=>x.r.id!==r.id&&x.interval&&interval.start<x.interval.end&&x.interval.start<interval.end);
+        const a=effective(r),changed=draftMap.has(rtDraftKey(r)),name=rtNombreVisible(a);
+        const left=interval.start*px, blockWidth=Math.max(16,(interval.end-interval.start)*px);
+        items.push('<div tabindex="0" role="button" aria-label="'+esc(name+' '+a.horaInicio+' a '+a.horaFin)+'" title="'+esc(name+' · '+a.horaInicio+' – '+a.horaFin+' · doble clic para editar')+'" class="rt-tl-block '+(changed?'rt-tl-changed ':'')+(conflict?'rt-tl-conflict':'')+'" data-tl-id="'+r.id+'" style="left:'+left+'px;top:'+(6+lane*55)+'px;width:'+blockWidth+'px;background:'+rtTimelineColor(r.key)+'"><span class="rt-tl-name">'+esc(name)+'</span><span class="rt-tl-hours">'+esc(a.horaInicio)+'–'+esc(a.horaFin)+'</span><span class="rt-tl-resize" title="Arrastra para cambiar término"></span></div>');
+      }
+      const height=Math.max(67,lanes.length*55+12);
+      return '<div class="rt-tl-row"><div class="rt-tl-group"><strong>'+esc(rs[0].g.numeroNegocio)+' · '+esc(rs[0].g.nombreGrupo)+'</strong><small>'+esc(rs[0].g.destino)+'</small>'+invalid.map(r=>'<button type="button" data-exact-id="'+r.id+'">Sin hora: '+esc(rtNombreVisible(effective(r)))+'</button>').join('')+'</div><div class="rt-tl-track" style="width:'+width+'px;min-height:'+height+'px">'+items.join('')+'</div></div>';
+    }).join('');
+    host.innerHTML='<div class="rt-timeline" style="--rt-slot:'+slotPx+'px;--rt-timewidth:'+width+'px"><div class="rt-tl-header"><div class="rt-tl-group">Grupo</div><div class="rt-tl-axis" style="width:'+width+'px">'+ticks+'</div></div>'+rowsHTML+'</div>';
+    if(scroll){host.scrollLeft=scroll.left;host.scrollTop=scroll.top;}else{host.scrollLeft=Math.max(0,((valid.length?Math.min(...valid.map(i=>i.start)):480)-60)*px);host.scrollTop=0;}
+    const findRow=id=>rows.find(r=>r.id===Number(id));
+    function exact(r){
+      if(!r||busy||finished)return;
+      invalidate();
+      const a=effective(r);
+      const form=document.createElement('div');form.className='rt-tl-exact';
+      form.innerHTML='<strong>'+esc(rtNombreVisible(a))+'</strong><label>Inicio<input type="time" value="'+esc(a.horaInicio)+'"></label><label>Término<input type="time" value="'+esc(a.horaFin)+'"></label><button type="button" data-action="apply">Aplicar al borrador</button><button type="button" data-action="cancel">Cancelar</button>';
+      d.querySelector('.rt-tl-exact')?.remove();q('matrixTools').append(form);
+      const [start,end]=form.querySelectorAll('input');
+      form.querySelector('[data-action="cancel"]').onclick=()=>form.remove();
+      form.querySelector('[data-action="apply"]').onclick=()=>{
+        if(rtTimeMinutes(start.value)===null||rtTimeMinutes(end.value)===null){rtToast('Completa ambas horas.',true);return;}
+        rtDraftUpsert(draftMap,r,{horaInicio:start.value,horaFin:end.value});form.remove();invalidate();drawDraft();drawTimeline();
+      };
+      start.focus();
+    }
+    host.querySelectorAll('[data-exact-id]').forEach(el=>el.onclick=()=>exact(findRow(el.dataset.exactId)));
+    host.querySelectorAll('[data-tl-id]').forEach(el=>{
+      const r=findRow(el.dataset.tlId),a=effective(r),interval=rtTimelineInterval(a);
+      el.ondblclick=e=>{e.preventDefault();exact(r);};
+      el.onkeydown=e=>{
+        if(e.key==='Enter'||e.key===' '){e.preventDefault();exact(r);return;}
+        if(!['ArrowLeft','ArrowRight'].includes(e.key)||busy||finished)return;
+        e.preventDefault();rtDraftUpsert(draftMap,r,rtTimelineMove(interval,e.key==='ArrowLeft'?-30:30,e.shiftKey));invalidate();drawDraft();drawTimeline();
+        host.querySelector('[data-tl-id="'+r.id+'"]')?.focus({preventScroll:true});
+      };
+      el.onpointerdown=e=>{
+        if(e.button!==0||busy||finished)return;
+        const resize=!!e.target.closest('.rt-tl-resize'),x=e.clientX,initialScroll=host.scrollLeft,pid=e.pointerId;
+        let moved=false,delta=0;
+        el.setPointerCapture(pid);
+        const cleanup=()=>{el.onpointermove=null;el.onpointerup=null;el.onpointercancel=null;el.onlostpointercapture=null;el.classList.remove('rt-tl-dragging');};
+        el.onpointermove=ev=>{
+          const raw=ev.clientX-x+host.scrollLeft-initialScroll;
+          if(!moved&&Math.abs(raw)<5)return;
+          moved=true;el.classList.add('rt-tl-dragging');
+          delta=raw/px;
+          const patch=rtTimelineMove(interval,delta,resize),next=rtTimelineInterval({...a,...patch});
+          // Calculate relative to actual origin, not the 30-min grid position.
+          if(resize)el.style.width=Math.max(16,(next.end-interval.start)*px)+'px';
+          else el.style.left=next.start*px+'px';
+          el.querySelector('.rt-tl-hours').textContent=(patch.horaInicio||a.horaInicio)+'–'+(patch.horaFin||a.horaFin);
+        };
+        el.onpointerup=()=>{
+          cleanup();
+          if(!moved){if(e.pointerType==='touch')exact(r);return;}
+          try{rtDraftUpsert(draftMap,r,rtTimelineMove(interval,delta,resize));invalidate();drawDraft();drawTimeline();}catch(err){drawTimeline();rtToast(err.message,true);}
+        };
+        el.onpointercancel=()=>{cleanup();drawTimeline();};
+        el.onlostpointercapture=()=>{cleanup();if(moved)drawTimeline();};
+      };
     });
   }
   function draw(){
-    if(isMatrix()){drawMatrix();return;}
+    if(isMatrix()){drawTimeline();return;}
     const list=visible(),dates=[...new Set(list.map(r=>r.fecha))].sort(sortDiasItinerario);
     q('rows').innerHTML=dates.map(f=>{const rs=list.filter(r=>r.fecha===f);return '<div class="rt-date"><label><input type="checkbox" data-date="'+esc(f)+'" '+(rs.every(r=>selected.has(r.id))?'checked':'')+'> '+esc(formatDiaItinerario(f))+' · '+rs.length+' actividades</label></div>'+rs.map(r=>'<label class="rt-line"><input type="checkbox" data-row="'+r.id+'" '+(selected.has(r.id)?'checked':'')+'><span style="flex:1">'+esc(r.g.numeroNegocio)+' · '+esc(r.g.nombreGrupo)+'<br><small>'+esc(rtNombreVisible(effective(r)))+(draftMap.has(rtDraftKey(r))?' · BORRADOR':'')+' · '+esc(r.g.destino)+' · '+esc(r.a.pasajeros??r.g.cantidadgrupo??'—')+' pax</small></span><span>'+esc(effective(r).horaInicio)+' – '+esc(effective(r).horaFin)+'</span></label>').join('');}).join('')||'Sin coincidencias.';
     q('count').textContent=selected.size+' seleccionadas / '+matches().length+' actividades';
@@ -15265,7 +15358,7 @@ async function rtOpenBulk(){
     chooseActivity();
   }
   async function destination(){
-    const gen=++generation;selected.clear();invalidate();rows=[];services=[];loadingDest=true;
+    d.querySelector('.rt-tl-exact')?.remove();const gen=++generation;selected.clear();invalidate();rows=[];services=[];loadingDest=true;
     const dest=q('dest').value, combined=rtDestParts(dest).length>1;
     q('searchAct').value='';actOptions();
     q('status').textContent='Buscando actividades del destino y programas combinados…';
@@ -15305,31 +15398,27 @@ async function rtOpenBulk(){
     }finally{if(gen===generation)loadingDest=false;}
   }
   q('dest').onchange=()=>destination().catch(e=>rtToast(e.message,true));q('searchAct').oninput=actOptions;q('act').onchange=chooseActivity;
-  q('date').onchange=()=>{selected.clear();invalidate();draw();};q('search').oninput=()=>{invalidate();draw();};
+  q('date').onchange=()=>{d.querySelector('.rt-tl-exact')?.remove();selected.clear();invalidate();draw();};q('search').oninput=()=>{invalidate();draw();};
   q('visible').onclick=()=>{visible().forEach(r=>selected.add(r.id));invalidate();draw();};
   q('all').onclick=()=>{matches().filter(r=>!q('date').value||r.fecha===q('date').value).forEach(r=>selected.add(r.id));invalidate();draw();};
   q('clear').onclick=()=>{selected.clear();invalidate();draw();};
   for(const id of ['cStart','cEnd','start','end','replacement'])q(id).onchange=invalidate;
-  q('newName').oninput=invalidate;
-  q('cName').onchange=()=>{if(q('cName').checked)q('cAct').checked=false;invalidate();};
-  q('cAct').onchange=()=>{if(q('cAct').checked)q('cName').checked=false;invalidate();};
+  q('cAct').onchange=invalidate;
   q('apply').onclick=()=>{
     if(busy||loadingDest||finished)return;invalidate();
     try{
       const list=matches().filter(r=>selected.has(r.id));
       if(!list.length)throw Error('Selecciona actividades.');
-      if(!['cStart','cEnd','cAct','cName'].some(id=>q(id).checked))throw Error('Marca al menos un campo.');
+      if(!['cStart','cEnd','cAct'].some(id=>q(id).checked))throw Error('Marca al menos un campo.');
       if(q('cStart').checked&&!q('start').value||q('cEnd').checked&&!q('end').value)throw Error('Completa las horas marcadas.');
       const sv=q('cAct').checked?services[Number(q('replacement').value)]:null;
       if(q('cAct').checked&&(!q('replacement').value||!sv))throw Error('Selecciona un servicio válido.');
       if(sv&&list.some(r=>getAnoTarifaGrupo(r.g)!==sv.anoTarifa||!r.maps.packs.some(p=>String(p.id)===String(sv.id)&&K(p.destino)===K(sv.destino))))throw Error('El nuevo servicio no pertenece al catálogo de todos los grupos seleccionados.');
-      const customName=q('newName').value.trim().toUpperCase();
       const draft=list.map(r=>{
         const patch={};
         if(q('cStart').checked){patch.horaInicio=q('start').value;if(q('keepDuration').checked&&!q('cEnd').checked){const old=effective(r);patch.horaFin=rtShiftEnd(patch.horaInicio,old.horaInicio,old.horaFin);}}
         if(q('cEnd').checked)patch.horaFin=q('end').value;
         if(sv)Object.assign(patch,{actividad:sv.nombre,servicioId:sv.id,servicioNombre:sv.nombre,servicioDestino:sv.destino,actividadNombrePersonalizado:''});
-        if(q('cName').checked)patch.actividadNombrePersonalizado=customName;
         return {...r,patch};
       });
       // Validate all before applying any changes to the local draft.
@@ -15342,6 +15431,7 @@ async function rtOpenBulk(){
   };
   q('preview').onclick=()=>{
     if(busy||loadingDest||finished)return;invalidate();
+    if(d.querySelector('.rt-tl-exact')){q('result').textContent='Aplica o cancela primero el horario exacto abierto.';return;}
     if(!draftMap.size){q('result').textContent='Primero incorpora cambios al borrador.';return;}
     plans=[...draftMap.values()];
     const days=new Map();
