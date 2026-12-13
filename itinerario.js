@@ -2709,6 +2709,7 @@ async function syncItinerarioServicios(grupoId, g, svcMaps) {
     const nuevoArr = arr.map(act => {
       const res = { ...act };
       const keyName = K(res.actividad || '');
+      if(res.actividadManual===true)return res;
 
       if (res.servicioId && svcMaps.byId.has(res.servicioId)) {
         const sv = svcMaps.byId.get(res.servicioId);
@@ -6308,7 +6309,7 @@ async function renderItinerario(rtDates = null) {
               '';
 
             if (
-              act.servicioId &&
+              act.actividadManual!==true && act.servicioId &&
               svcMaps.byId.has(
                 act.servicioId
               )
@@ -6329,7 +6330,7 @@ async function renderItinerario(rtDates = null) {
                 );
 
               if (
-                svcMaps.byName.has(
+                act.actividadManual!==true && svcMaps.byName.has(
                   key
                 )
               ) {
@@ -7069,10 +7070,7 @@ async function onSubmitModal(evt) {
       typedUpper
     );
 
-  const sv =
-    svcMaps.byName.get(
-      key
-    ) || null;
+  const sv = editData?.actividadManual===true ? null : (svcMaps.byName.get(key) || null);
 
   // ==================================================
   // NOTAS / TICKETS
@@ -10980,6 +10978,7 @@ window.repararServiciosAntiguos = async function(opts = {}) {
       const nuevoArr = arr.map(act => {
         const out = { ...act };
         const nameK = K(out.actividad || '');
+        if(out.actividadManual===true)return out;
 
         if (out.servicioId && idx.byId.has(out.servicioId)) {
           const sv = idx.byId.get(out.servicioId);
@@ -15061,6 +15060,7 @@ function rtDestParts(destino) {
   return [...new Set(String(destino||'').split(/\s+Y\s+/i).map(K).filter(Boolean))];
 }
 function rtResolveBulkService(a, maps) {
+  if(a.actividadManual===true)return {dest:K(a.destinoActividadManual),pack:null};
   const explicit=K(a.servicioDestino);
   const pack=a.servicioId
     ? (explicit ? maps.packs.find(p=>K(p.destino)===explicit&&String(p.id)===String(a.servicioId)) : maps.byId.get(a.servicioId))
@@ -15079,6 +15079,7 @@ function rtBulkDestinationMatches(g,a,maps,selected) {
 }
 function rtServiceKey(a,resolved={},fallback='') {
   const p=resolved.pack, dest=resolved.dest||K(fallback);
+  if(a.actividadManual===true)return JSON.stringify([dest,'manual',K(a.actividad)]);
   const id=a.servicioId||p?.id;
   return id ? JSON.stringify([dest,String(id)]) : JSON.stringify([dest,'nombre',K(a.actividad)]);
 }
@@ -15338,7 +15339,7 @@ async function rtOpenBulk(){
       const next={...r,...(draft||{}),originFecha:rtDraftSource(r),fecha:draft?rtDraftTarget(draft):r.fecha,id:stableId(r)};
       const a={...next.a,...(draft?.patch||{})};
       if(!rtBulkDestinationMatches(next.g,a,next.maps,q('dest').value))continue;
-      // Preserve the catalog key for an existing occurrence; new rows use their service key.
+      if(draft?.patch&&Object.prototype.hasOwnProperty.call(draft.patch,'servicioId')){next.resolved=rtResolveBulkService(a,next.maps);next.key=rtServiceKey(a,next.resolved,next.g.destino);}
       result.push(next);
     }
     rows=result;
@@ -15347,38 +15348,50 @@ async function rtOpenBulk(){
   function showStruct(title,body){
     invalidate();const panel=q('structPanel');panel.hidden=false;panel.innerHTML='<strong>'+esc(title)+'</strong>'+body+'<button type="button" data-struct-cancel>Cancelar</button>';
     panel.querySelector('[data-struct-cancel]').onclick=()=>{panel.hidden=true;panel.innerHTML='';};
+    panel.scrollIntoView({block:'nearest'});
     return panel;
   }
   function closeStruct(){q('structPanel').hidden=true;q('structPanel').innerHTML='';}
   function finishStruct(next){draftMap.clear();for(const [k,v] of next)draftMap.set(k,v);closeStruct();selected.clear();invalidate();syncRows();actOptions();drawDraft();}
-  function newActivity(){
+  function newActivity(prefGroup='',prefStart=''){
     if(busy||loadingDest||finished)return;
     const date=q('date').value;if(!date){rtToast('Selecciona una fecha específica.',true);return;}
     const eligible=destRecords.filter(({g})=>Array.isArray(g.itinerario?.[date]));
-    const panel=showStruct('Agregar actividad · '+date,'<label>Servicio del catálogo<select data-add-service><option value="">Seleccionar servicio</option>'+services.map((v,i)=>'<option value="'+i+'">'+esc(v.nombre)+' · '+esc(v.destino)+'</option>').join('')+'</select></label><div class="rt-struct-groups"></div><label><input type="checkbox" data-add-all> Seleccionar todos los compatibles</label><div class="rt-fields"><label>Inicio (opcional)<input type="time" data-add-start></label><label>Término (opcional)<input type="time" data-add-end></label><label>Duración si queda pendiente (minutos)<input type="number" min="1" max="1439" value="60" data-add-duration></label></div><button type="button" data-add-apply>Añadir al borrador</button>');
-    const svEl=panel.querySelector('[data-add-service]'),list=panel.querySelector('.rt-struct-groups'),all=panel.querySelector('[data-add-all]');
+    const destOptions=rtDestParts(q('dest').value);
+    const panel=showStruct('Agregar actividad · '+date,
+      '<div class="rt-fields"><label>Tipo de actividad<select data-add-type><option value="catalogo">Servicio del catálogo</option><option value="manual">Crear actividad nueva</option></select></label><label data-catalog-field>Servicio del catálogo<select data-add-service><option value="">Seleccionar servicio</option>'+services.map((v,i)=>'<option value="'+i+'">'+esc(v.nombre)+' · '+esc(v.destino)+'</option>').join('')+'</select></label><label data-manual-field hidden>Nombre de actividad<input data-add-name maxlength="180" placeholder="Ej. TRASLADO AL HOTEL"></label><label data-manual-dest hidden>Destino de ejecución<select data-add-dest>'+destOptions.map(v=>'<option value="'+esc(v)+'">'+esc(v)+'</option>').join('')+'</select></label></div><div class="rt-struct-groups"></div><label><input type="checkbox" data-add-all> Seleccionar todos los compatibles</label><div class="rt-fields"><label>Inicio (opcional)<input type="time" data-add-start value="'+esc(prefStart)+'"></label><label>Término (opcional)<input type="time" data-add-end value="'+esc(prefStart?rtTimeHHMM(rtTimeMinutes(prefStart)+60):'')+'"></label><label>Duración si queda pendiente (minutos)<input type="number" min="1" max="1439" value="60" data-add-duration></label></div><label>Observaciones<textarea data-add-notes rows="2" placeholder="Indicaciones opcionales"></textarea></label><button type="button" data-add-apply>Añadir al borrador</button>');
+    const type=panel.querySelector('[data-add-type]'),svEl=panel.querySelector('[data-add-service]'),manualDest=panel.querySelector('[data-add-dest]'),list=panel.querySelector('.rt-struct-groups'),all=panel.querySelector('[data-add-all]');
     let candidates=[];
     function showGroups(){
-      const sv=svEl.value===''?null:services[Number(svEl.value)];
-      candidates=sv?eligible.filter(({g,maps})=>getAnoTarifaGrupo(g)===sv.anoTarifa&&maps.packs.some(x=>String(x.id)===String(sv.id)&&K(x.destino)===K(sv.destino))):[];
-      list.innerHTML=candidates.map(({g},i)=>'<label><input type="checkbox" data-add-group="'+i+'"> '+esc(g.numeroNegocio)+' · '+esc(g.nombreGrupo)+' · '+esc(groupInfo(g).pax)+'</label>').join('')||'Selecciona un servicio compatible.';
-      all.checked=false;
+      const manual=type.value==='manual',sv=svEl.value===''?null:services[Number(svEl.value)];
+      panel.querySelector('[data-catalog-field]').hidden=manual;
+      panel.querySelector('[data-manual-field]').hidden=!manual;
+      panel.querySelector('[data-manual-dest]').hidden=!manual;
+      candidates=manual?eligible.filter(({g})=>rtDestParts(g.destino).includes(manualDest.value)||K(g.destino)===manualDest.value):
+        sv?eligible.filter(({g,maps})=>getAnoTarifaGrupo(g)===sv.anoTarifa&&maps.packs.some(x=>String(x.id)===String(sv.id)&&K(x.destino)===K(sv.destino))):[];
+      list.innerHTML=candidates.map(({g},i)=>'<label><input type="checkbox" data-add-group="'+i+'" '+(g.id===prefGroup?'checked':'')+'> '+esc(g.numeroNegocio)+' · '+esc(g.nombreGrupo)+' · '+esc(groupInfo(g).pax)+'</label>').join('')||'Selecciona un servicio o actividad manual compatible.';
+      all.checked=!!candidates.length&&[...list.querySelectorAll('input')].every(el=>el.checked);
     }
-    svEl.onchange=showGroups;all.onchange=()=>list.querySelectorAll('input').forEach(el=>el.checked=all.checked);
+    type.onchange=showGroups;svEl.onchange=showGroups;manualDest.onchange=showGroups;all.onchange=()=>list.querySelectorAll('input').forEach(el=>el.checked=all.checked);
+    showGroups();
     panel.querySelector('[data-add-apply]').onclick=()=>{
       try{
-        const sv=svEl.value===''?null:services[Number(svEl.value)];
+        const manual=type.value==='manual',sv=svEl.value===''?null:services[Number(svEl.value)];
+        const manualName=panel.querySelector('[data-add-name]').value.trim().toUpperCase();
         const picked=[...list.querySelectorAll('input:checked')].map(el=>candidates[Number(el.dataset.addGroup)]);
-        if(!sv||!picked.length)throw Error('Selecciona servicio y grupos.');
-        const start=panel.querySelector('[data-add-start]').value,end=panel.querySelector('[data-add-end]').value,duration=Number(panel.querySelector('[data-add-duration]').value);
+        if((manual?!manualName:!sv)||!picked.length)throw Error('Completa la actividad y selecciona grupos.');
+        const start=panel.querySelector('[data-add-start]').value,end=panel.querySelector('[data-add-end]').value,duration=Number(panel.querySelector('[data-add-duration]').value),notes=panel.querySelector('[data-add-notes]').value.trim();
         if(!!start!==!!end)throw Error('Completa ambas horas o déjalas vacías.');
         if(!Number.isInteger(duration)||duration<1||duration>1439)throw Error('Duración inválida.');
         const next=new Map(draftMap);
         for(const {g,maps} of picked){
           const adults=Number(g.adultos)||0,students=Number(g.estudiantes)||0;
           const pax=g.cantidadgrupo!==null&&g.cantidadgrupo!==undefined&&g.cantidadgrupo!==''?Number(g.cantidadgrupo):adults+students;
-          const a={actividad:sv.nombre,servicioId:sv.id,servicioNombre:sv.nombre,servicioDestino:sv.destino,horaInicio:start,horaFin:end,adultos:adults,estudiantes:students,pasajeros:Number.isFinite(pax)?pax:adults+students,notas:'',revision:'pendiente'};
-          const r={g,maps,a,fecha:date,originFecha:date,idx:'new:'+crypto.randomUUID(),isNew:true,pendingDuration:duration,resolved:{dest:K(sv.destino),pack:sv},key:rtServiceKey(a,{dest:K(sv.destino),pack:sv},g.destino),dayFingerprint:rtFingerprint(g.itinerario[date])};
+          const dest=manual?manualDest.value:K(sv.destino);
+          const link=manual?{actividad:manualName,actividadManual:true,destinoActividadManual:dest,servicioId:null,servicioNombre:null,servicioDestino:null}:{actividad:sv.nombre,servicioId:sv.id,servicioNombre:sv.nombre,servicioDestino:sv.destino};
+          const a={...link,horaInicio:start,horaFin:end,adultos:adults,estudiantes:students,pasajeros:Number.isFinite(pax)?pax:adults+students,notas:notes,revision:'pendiente'};
+          const resolved={dest,pack:manual?null:sv};
+          const r={g,maps,a,fecha:date,originFecha:date,idx:'new:'+crypto.randomUUID(),isNew:true,pendingDuration:duration,resolved,key:rtServiceKey(a,resolved,g.destino),dayFingerprint:rtFingerprint(g.itinerario[date])};
           rtDraftUpsert(next,r,{});
         }
         finishStruct(next);rtToast('Actividades añadidas al borrador.');
@@ -15403,7 +15416,7 @@ async function rtOpenBulk(){
       }catch(e){rtToast(e.message,true);}
     };
   }
-  q('addActivity').onclick=newActivity;
+  q('addActivity').onclick=()=>newActivity();
   q('moveSelected').onclick=()=>moveActivities(matches().filter(r=>selected.has(r.id)));
   let coordDirectory={byId:new Map(),byEmail:new Map()};
   const groupInfo=g=>rtBulkGroupInfo(g,coordDirectory);
@@ -15436,16 +15449,18 @@ async function rtOpenBulk(){
     const host=q('rows'),fecha=q('date').value;
     if(!fecha){host.innerHTML='<p class="rt-matrix-empty">Selecciona una fecha para planificar la jornada.</p>';timelineViewKey='';return;}
     const list=visible(), viewKey=q('dest').value+'|'+fecha;
-    if(!list.length){host.textContent='Sin actividades para esta jornada.';timelineViewKey='';return;}
+    const eligible=destRecords.filter(({g})=>Array.isArray(g.itinerario?.[fecha])&&K(g.nombreGrupo+' '+g.numeroNegocio).includes(K(q('search').value)));
+    if(!eligible.length){host.textContent='Sin grupos para esta jornada.';timelineViewKey='';return;}
     const scroll=timelineViewKey===viewKey?{left:host.scrollLeft,top:host.scrollTop}:null;
     timelineViewKey=viewKey;
-    const sets=new Map();
+    const sets=new Map(eligible.map(({g})=>[g.id,[]]));
     for(const r of list){if(!sets.has(r.g.id))sets.set(r.g.id,[]);sets.get(r.g.id).push(r);}
     const valid=list.map(r=>rtTimelineInterval(effective(r))).filter(Boolean);
     const maxEnd=Math.max(1440,...valid.map(i=>i.end));
     const slots=Math.ceil(maxEnd/30),slotPx=64,width=slots*slotPx,px=slotPx/30;
     const ticks=Array.from({length:slots},(_,i)=>'<span class="rt-tl-tick">'+rtTimeHHMM(i*30)+(i*30===1440?' +1':'')+'</span>').join('');
-    const rowsHTML=[...sets.values()].map(rs=>{
+    const rowsHTML=[...sets.entries()].map(([gid,rs])=>{
+      const group=eligible.find(({g})=>g.id===gid)?.g||rs[0]?.g;
       const lanes=[],items=[],invalid=[];
       const sorted=rs.map(r=>({r,interval:rtTimelineInterval(effective(r))})).sort((a,b)=>(a.interval?.start??Infinity)-(b.interval?.start??Infinity));
       for(const {r,interval} of sorted){
@@ -15459,7 +15474,7 @@ async function rtOpenBulk(){
         items.push('<div tabindex="0" role="button" aria-label="'+esc(name+' '+a.horaInicio+' a '+a.horaFin)+'" title="'+esc(name+' · '+a.horaInicio+' – '+a.horaFin+' · doble clic para editar')+'" class="rt-tl-block '+(changed?'rt-tl-changed ':'')+(conflict?'rt-tl-conflict':'')+'" data-tl-id="'+r.id+'" style="left:'+left+'px;top:'+(6+lane*55)+'px;width:'+blockWidth+'px;background:'+rtTimelineColor(r.key)+'"><span class="rt-tl-name">'+esc(name)+'</span><span class="rt-tl-hours">'+esc(a.horaInicio)+'–'+esc(a.horaFin)+'</span><span class="rt-tl-resize" title="Arrastra para cambiar término"></span></div>');
       }
       const height=Math.max(67,lanes.length*55+12);
-      return '<div class="rt-tl-row"><div class="rt-tl-group"><strong>'+esc(rs[0].g.numeroNegocio)+' · '+esc(rs[0].g.nombreGrupo)+'</strong><small>'+esc(rs[0].g.destino)+'</small><small class="rt-tl-coordinator">Coord.: '+esc(groupInfo(rs[0].g).coordinador)+'</small><small class="rt-tl-pax">'+esc(groupInfo(rs[0].g).pax)+'</small>'+invalid.map(r=>'<button type="button" draggable="true" data-exact-id="'+r.id+'">Sin hora: '+esc(rtNombreVisible(effective(r)))+' · '+esc(draftMap.get(rtDraftKey(r))?.pendingDuration||r.pendingDuration||60)+' min</button>').join('')+'</div><div class="rt-tl-track" style="width:'+width+'px;min-height:'+height+'px">'+items.join('')+'</div></div>';
+      return '<div class="rt-tl-row"><div class="rt-tl-group"><strong>'+esc(group.numeroNegocio)+' · '+esc(group.nombreGrupo)+'</strong><small>'+esc(group.destino)+'</small><small class="rt-tl-coordinator">Coord.: '+esc(groupInfo(group).coordinador)+'</small><small class="rt-tl-pax">'+esc(groupInfo(group).pax)+'</small><button type="button" data-add-row="'+esc(gid)+'">+ Bloque</button>'+invalid.map(r=>'<button type="button" draggable="true" data-exact-id="'+r.id+'">Sin hora: '+esc(rtNombreVisible(effective(r)))+' · '+esc(draftMap.get(rtDraftKey(r))?.pendingDuration||r.pendingDuration||60)+' min</button>').join('')+'</div><div class="rt-tl-track" style="width:'+width+'px;min-height:'+height+'px">'+items.join('')+'</div></div>';
     }).join('');
     host.innerHTML='<div class="rt-timeline" style="--rt-slot:'+slotPx+'px;--rt-timewidth:'+width+'px"><div class="rt-tl-header"><div class="rt-tl-group">Grupo</div><div class="rt-tl-axis" style="width:'+width+'px">'+ticks+'</div></div>'+rowsHTML+'</div>';
     if(scroll){host.scrollLeft=scroll.left;host.scrollTop=scroll.top;}else{host.scrollLeft=Math.max(0,((valid.length?Math.min(...valid.map(i=>i.start)):480)-60)*px);host.scrollTop=0;}
@@ -15484,8 +15499,10 @@ async function rtOpenBulk(){
       el.onclick=()=>exact(findRow(el.dataset.exactId));
       el.ondragstart=e=>{e.dataTransfer.setData('text/plain',el.dataset.exactId);e.dataTransfer.effectAllowed='move';};
     });
+    host.querySelectorAll('[data-add-row]').forEach(el=>el.onclick=()=>newActivity(el.dataset.addRow));
     host.querySelectorAll('.rt-tl-row').forEach((row,index)=>{
       const gid=[...sets.keys()][index],track=row.querySelector('.rt-tl-track');
+      track.ondblclick=e=>{if(e.target.closest('.rt-tl-block')||busy||finished)return;const start=Math.max(0,Math.min(1410,Math.floor((e.clientX-track.getBoundingClientRect().left)/px/30)*30));newActivity(gid,rtTimeHHMM(start));};
       track.ondragover=e=>{e.preventDefault();e.dataTransfer.dropEffect='move';};
       track.ondrop=e=>{
         e.preventDefault();const r=findRow(e.dataTransfer.getData('text/plain'));
@@ -15565,7 +15582,7 @@ async function rtOpenBulk(){
     setOptions(q('replacement'),[['','Cargando servicios…']]);
     try{
       const gs=groups.filter(g=>combined?K(g.destino)===dest:
-        rtDestParts(g.destino).includes(dest)||Object.values(g.itinerario||{}).some(arr=>Array.isArray(arr)&&arr.some(a=>K(a?.servicioDestino)===dest)));
+        rtDestParts(g.destino).includes(dest)||Object.values(g.itinerario||{}).some(arr=>Array.isArray(arr)&&arr.some(a=>K(a?.servicioDestino)===dest||K(a?.destinoActividadManual)===dest)));
       const records=await Promise.all(gs.map(async g=>({g,maps:await catalogFor(g)})));
       if(gen!==generation||!d.isConnected)return;
       destRecords=records;
@@ -15587,7 +15604,7 @@ async function rtOpenBulk(){
         const name=JSON.stringify([r.resolved.dest||K(r.g.destino),K(r.a.actividad)]);
         if(!linked.has(name))linked.set(name,new Set());linked.get(name).add(r.key);
       }
-      for(const r of rows)if(!r.a.servicioId&&!r.resolved.pack){
+      for(const r of rows)if(!r.a.actividadManual&&!r.a.servicioId&&!r.resolved.pack){
         const name=JSON.stringify([r.resolved.dest||K(r.g.destino),K(r.a.actividad)]);
         if(linked.get(name)?.size===1)r.key=[...linked.get(name)][0];
       }
@@ -15620,7 +15637,7 @@ async function rtOpenBulk(){
         const patch={};
         if(q('cStart').checked){patch.horaInicio=q('start').value;if(q('keepDuration').checked&&!q('cEnd').checked){const old=effective(r);patch.horaFin=rtShiftEnd(patch.horaInicio,old.horaInicio,old.horaFin);}}
         if(q('cEnd').checked)patch.horaFin=q('end').value;
-        if(sv)Object.assign(patch,{actividad:sv.nombre,servicioId:sv.id,servicioNombre:sv.nombre,servicioDestino:sv.destino,actividadNombrePersonalizado:''});
+        if(sv)Object.assign(patch,{actividad:sv.nombre,servicioId:sv.id,servicioNombre:sv.nombre,servicioDestino:sv.destino,actividadNombrePersonalizado:'',actividadManual:false,destinoActividadManual:''});
         return {...r,patch};
       });
       // Validate all before applying any changes to the local draft.
