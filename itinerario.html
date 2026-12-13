@@ -869,6 +869,21 @@ body.itinerario-page #rt-bulk-dialog{
 #rt-bulk-dialog .rt-tl-track{background-image:repeating-linear-gradient(to right,transparent 0,transparent calc(var(--rt-slot)/2 - 1px),#edf0f6 calc(var(--rt-slot)/2 - 1px),#edf0f6 calc(var(--rt-slot)/2),transparent calc(var(--rt-slot)/2),transparent calc(var(--rt-slot) - 1px),#dfe4ee calc(var(--rt-slot) - 1px),#dfe4ee var(--rt-slot));}
 #rt-bulk-dialog .rt-tl-tick{position:relative}
 #rt-bulk-dialog .rt-tl-tick::after{content:"";position:absolute;left:50%;bottom:0;height:5px;border-left:1px solid #bac6db;pointer-events:none}
+
+/* Resultado de guardado y exportaciones operativas */
+#rt-bulk-dialog .rt-saved-banner{display:grid;gap:8px;padding:16px;border:1px solid;border-radius:9px;scroll-margin-top:90px}
+#rt-bulk-dialog .rt-saved-banner strong{font-size:19px}
+#rt-bulk-dialog .rt-saved-banner.rt-save-ok{background:#e7f5eb;border-color:#9ccbab;color:#17673a}
+#rt-bulk-dialog .rt-saved-banner.rt-save-warning{background:#fff3df;border-color:#e6c88d;color:#89510c}
+#rt-bulk-dialog .rt-saved-banner button{justify-self:start;background:#25264a!important;color:white!important}
+#rt-bulk-dialog .rt-export-tools{padding:8px 0;border-top:1px solid #e6eaf1}
+#rt-bulk-dialog [data-id="pdf"]{background:#25264a!important;color:white!important}
+#rt-bulk-dialog [data-id="excel"]{background:#e7f5eb!important;color:#17673a!important}
+#rt-bulk-dialog [data-id="buses"]{background:#efbc00!important;color:#25264a!important}
+#rt-bulk-dialog .rt-bus-options{display:flex;flex-wrap:wrap;gap:10px}
+#rt-bulk-dialog .rt-bus-options label{display:flex!important;align-items:center;gap:6px}
+#rt-bulk-dialog [data-bus-text]{width:100%;box-sizing:border-box;text-transform:none!important;resize:vertical;font:13px/1.5 Arial,sans-serif;padding:10px;border:1px solid #cbd5e5;border-radius:7px}
+#rt-bulk-dialog [data-bus-copy]{background:#25264a!important;color:white!important}
 </style>
 </head>
 <body class="itinerario-page">
@@ -1263,7 +1278,7 @@ body.itinerario-page #rt-bulk-dialog{
       document.getElementById('encabezado').innerHTML = html;
       await import('./firebase-init.js');
       await import('./script.js');      // Header: usuario, reloj, botones
-      await import('./itinerario.js?v=20261213-4');  // Lógica de esta página
+      await import('./itinerario.js?v=20261213-5');  // Lógica de esta página
     })();
   </script>
 
