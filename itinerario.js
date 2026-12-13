@@ -15102,35 +15102,68 @@ function rtOverlap(a,b) {
   return segments(a).some(x=>segments(b).some(y=>x[0]<y[1]&&y[0]<x[1]));
 }
 async function rtBulkCommit(rows,batchId) {
-  const gid=rows[0].g.id, ref=doc(db,'grupos',gid);
-  await runTransaction(db,async tx=>{
+  const gid=rows[0].g.id,ref=doc(db,'grupos',gid),affected=new Set();
+  for(const r of rows){affected.add(rtDraftSource(r));affected.add(rtDraftTarget(r));}
+  const structural=rows.some(r=>r.isNew||rtDraftSource(r)!==rtDraftTarget(r));
+  const alertSnap=structural?await getDocs(collection(db,'grupos',gid,'alertas')):null;
+  const committed=await runTransaction(db,async tx=>{
     const snap=await tx.get(ref);
-    if(!snap.exists()) throw Error('Grupo no disponible.');
-    const g={...snap.data(),id:gid}, patch={};
-    if(K(g.destino)!==K(rows[0].g.destino)||getAnoTarifaGrupo(g)!==getAnoTarifaGrupo(rows[0].g)) throw Error('Cambió el destino o año del grupo.');
-    for(const r of rows){
-      const current=g.itinerario?.[r.fecha];
-      if(!current||rtFingerprint(current)!==r.dayFingerprint) throw Error('El itinerario cambió desde la consulta. Vuelve a buscar.');
-      const arr=patch['itinerario.'+r.fecha] ||= current.slice();
-      const before=current[r.idx];
-      const motivo=before.revisionMotivoOriginal||before.revisionObservacion||before.rechazoMotivo||'';
-      const after={...before,...r.patch,revision:'pendiente',revisionObservacion:motivo,revisionMotivoOriginal:motivo,rechazoMotivo:motivo,revisionUsuario:auth.currentUser?.email||'',revisionTimestamp:new Date()};
-      arr[r.idx]=after;
-      rtHistory(tx,g,r.fecha,r.idx,before,after,batchId);
+    if(!snap.exists())throw Error('Grupo no disponible.');
+    const g={...snap.data(),id:gid},patch={};
+    if(K(g.destino)!==K(rows[0].g.destino)||getAnoTarifaGrupo(g)!==getAnoTarifaGrupo(rows[0].g))throw Error('Cambió el destino o año del grupo.');
+    for(const fecha of affected){
+      if(!Array.isArray(g.itinerario?.[fecha])||rtFingerprint(g.itinerario[fecha])!==rtFingerprint(rows[0].g.itinerario?.[fecha]))throw Error('La jornada '+fecha+' cambió desde la consulta.');
     }
-    const rev=getRevisionGrupo(g);
-    if(rev.estado!=='pendiente'){
+    const alerts=[];
+    if(alertSnap)for(const a of alertSnap.docs){const fresh=await tx.get(a.ref);if(fresh.exists())alerts.push(fresh);}
+    const {days,positions}=rtDraftProjectGroup(g,rows);
+    const results=[];
+    for(const fecha of affected){
+      const arr=days.get(fecha);
+      patch['itinerario.'+fecha]=arr.map((item,idx)=>{
+        if(!item.r)return item.a;
+        const before=item.old,motivo=before?.revisionMotivoOriginal||before?.revisionObservacion||before?.rechazoMotivo||'';
+        const after={...item.a,revision:'pendiente',revisionObservacion:motivo,revisionMotivoOriginal:motivo,rechazoMotivo:motivo,revisionUsuario:auth.currentUser?.email||'',revisionTimestamp:new Date()};
+        if(rtTimeMinutes(after.horaInicio)===null||rtTimeMinutes(after.horaFin)===null)throw Error('Quedan actividades sin horario.');
+        results.push({r:item.r,fecha,idx,before,after});
+        return after;
+      });
+      if(structural)patch['revisionDias.'+fecha]={...(g.revisionDias?.[fecha]||{}),estado:'pendiente',usuario:auth.currentUser?.email||'',timestamp:new Date()};
+    }
+    // Active activity alerts follow their original occurrence, even when indices shift.
+    for(const alert of alerts){
+      const a=alert.data();
+      if(a.resuelta===true||(a.tipo||'actividad')!=='actividad'||!affected.has(a.fecha))continue;
+      let idx=a.idx;
+      const old=g.itinerario[a.fecha]||[];
+      if(!Number.isInteger(idx)){
+        const candidates=old.map((v,i)=>K(v.actividad)===K(a.actividad)?i:-1).filter(i=>i>=0);
+        if(candidates.length!==1)throw Error('Hay una alerta antigua ambigua en '+a.fecha+'. Revisa primero esa alerta.');
+        idx=candidates[0];
+      }
+      if(!old[idx]|| (a.actividad&&K(a.actividad)!==K(old[idx].actividad)))throw Error('Una alerta no coincide con su actividad en '+a.fecha+'.');
+      const loc=positions.get(JSON.stringify([a.fecha,idx]));
+      if(!loc)throw Error('No se pudo realinear una alerta.');
+      if(loc.fecha!==a.fecha||loc.idx!==a.idx)tx.update(alert.ref,{fecha:loc.fecha,idx:loc.idx});
+    }
+    for(const x of results){
+      if(x.r.isNew||rtDraftSource(x.r)!==x.fecha){
+        tx.set(doc(collection(db,'historial')),{grupoId:gid,numeroNegocio:g.numeroNegocio||gid,nombreGrupo:g.nombreGrupo||'',anoViaje:g.anoViaje??'',categoria:'ITINERARIO',accion:x.r.isNew?'CREAR ACTIVIDAD':'MODIFICAR ACTIVIDAD',fecha:x.fecha,fechaActividad:x.fecha,fechaAnterior:x.r.isNew?'':rtDraftSource(x.r),fechaNueva:x.fecha,idx:x.idx,actividad:x.after.actividad||'',anterior:x.before?.actividad||'',nuevo:x.after.actividad||'',antesObj:x.before,despuesObj:x.after,estadoAnterior:x.before?.revision||'',estadoNuevo:'pendiente',usuario:auth.currentUser?.email||'',timestamp:new Date(),origen:'EDICION_MASIVA',operacionMasivaId:batchId,detalle:x.r.isNew?'Creación masiva':'Traslado de '+rtDraftSource(x.r)+' a '+x.fecha,path:'itinerario.'+x.fecha+'['+x.idx+']'});
+      }else rtHistory(tx,g,x.fecha,x.idx,x.before,x.after,batchId);
+    }
+    if(getRevisionGrupo(g).estado!=='pendiente'){
       patch.revisionGrupo={estado:'pendiente',observacion:'Edición masiva de itinerario.',usuario:auth.currentUser?.email||'',timestamp:new Date()};
       patch.estadoRevisionItinerario='PENDIENTE';
-      tx.set(doc(collection(db,'historial')),{grupoId:gid,numeroNegocio:g.numeroNegocio||gid,nombreGrupo:g.nombreGrupo||'',anoViaje:g.anoViaje??'',categoria:'REVISION',accion:'GRUPO VUELVE A PENDIENTE',tipoRevision:'grupo',anterior:rev.estado,nuevo:'pendiente',estadoAnterior:rev.estado,estadoNuevo:'pendiente',motivo:patch.revisionGrupo.observacion,usuario:auth.currentUser?.email||'',timestamp:new Date(),operacionMasivaId:batchId});
+      tx.set(doc(collection(db,'historial')),{grupoId:gid,numeroNegocio:g.numeroNegocio||gid,nombreGrupo:g.nombreGrupo||'',anoViaje:g.anoViaje??'',categoria:'REVISION',accion:'GRUPO VUELVE A PENDIENTE',tipoRevision:'grupo',anterior:getRevisionGrupo(g).estado,nuevo:'pendiente',estadoAnterior:getRevisionGrupo(g).estado,estadoNuevo:'pendiente',motivo:patch.revisionGrupo.observacion,usuario:auth.currentUser?.email||'',timestamp:new Date(),operacionMasivaId:batchId});
     }
-    tx.update(ref,patch);
+    tx.update(ref,patch);return results;
   });
   STATS_SIGS_CACHE.delete(gid);
   const warnings=[];
-  for(const r of rows){
-    try{await registrarCorreccionAlertaRevision(gid,{tipo:'actividad',fecha:r.fecha,idx:r.idx,actividad:r.a.actividad},obtenerCambiosCorreccionActividad(r.a,{...r.a,...r.patch}),true);}
-    catch(e){warnings.push('Alerta '+r.fecha+' · '+r.a.actividad+': '+e.message);}
+  for(const x of committed){
+    if(!x.before)continue;
+    try{const changes=obtenerCambiosCorreccionActividad(x.before,x.after);if(rtDraftSource(x.r)!==x.fecha)changes.push({campo:'Fecha',anterior:rtDraftSource(x.r),nuevo:x.fecha});await registrarCorreccionAlertaRevision(gid,{tipo:'actividad',fecha:x.fecha,idx:x.idx,actividad:x.before.actividad},changes,true);}
+    catch(e){warnings.push('Alerta '+x.fecha+' · '+x.after.actividad+': '+e.message);}
   }
   return warnings;
 }
@@ -15142,13 +15175,44 @@ function rtInstallBulk(){
   (document.getElementById('btnToggleEdit')||btnHistorial).insertAdjacentElement('afterend',trigger);
   trigger.onclick=()=>rtOpenBulk().catch(e=>rtToast('No se pudo abrir: '+e.message,true));
 }
-function rtDraftKey(r){return JSON.stringify([r.g.id,r.fecha,r.idx]);}
+// Planifica creación, traslado y edición usando índices originales estables.
+function rtDraftSource(r){return r.originFecha||r.fecha;}
+function rtDraftTarget(r){return r.targetFecha||r.fecha;}
+function rtDraftKey(r){return JSON.stringify([r.g.id,rtDraftSource(r),r.idx]);}
 function rtDraftUpsert(map,r,delta){
-  const key=rtDraftKey(r), previous=map.get(key);
+  const key=rtDraftKey(r),previous=map.get(key),source=rtDraftSource(r);
   if(previous&&previous.dayFingerprint!==r.dayFingerprint)throw Error('La jornada cambió; vuelve a consultar.');
-  const patch={...(previous?.patch||{}),...delta};
+  const {__targetFecha,...fields}=delta;
+  const target=__targetFecha||previous?.targetFecha||r.targetFecha||r.fecha;
+  if(!Array.isArray(r.g.itinerario?.[target])||!isFechaReal(target))throw Error('La fecha no pertenece al itinerario del grupo.');
+  const patch={...(previous?.patch||{}),...fields};
   for(const k of Object.keys(patch))if((r.a[k]??'')===patch[k])delete patch[k];
-  if(Object.keys(patch).length)map.set(key,{...r,patch});else map.delete(key);
+  if(r.isNew||target!==source||Object.keys(patch).length)map.set(key,{...r,fecha:source,originFecha:source,targetFecha:target,patch});
+  else map.delete(key);
+}
+function rtDraftProjectGroup(g,plans){
+  const edits=new Map(plans.filter(r=>!r.isNew).map(r=>[JSON.stringify([rtDraftSource(r),r.idx]),r]));
+  const days=new Map(),positions=new Map();
+  for(const [fecha,arr] of Object.entries(g.itinerario||{})){
+    if(!Array.isArray(arr))continue;
+    days.set(fecha,[]);
+    arr.forEach((a,idx)=>{
+      const r=edits.get(JSON.stringify([fecha,idx]));
+      if(r&&rtDraftTarget(r)!==fecha)return;
+      const next=r?{...a,...r.patch}:a;
+      positions.set(JSON.stringify([fecha,idx]),{fecha,idx:days.get(fecha).length});
+      days.get(fecha).push({a:next,old:a,r,sourceFecha:fecha,sourceIdx:idx});
+    });
+  }
+  for(const r of plans){
+    const target=rtDraftTarget(r),source=rtDraftSource(r);
+    if(!r.isNew&&target===source)continue;
+    if(!days.has(target))throw Error('La fecha destino no existe.');
+    const idx=days.get(target).length;
+    if(!r.isNew)positions.set(JSON.stringify([source,r.idx]),{fecha:target,idx});
+    days.get(target).push({a:{...r.a,...r.patch},old:r.isNew?null:r.a,r,sourceFecha:source,sourceIdx:r.idx});
+  }
+  return {days,positions};
 }
 function rtShiftEnd(start,oldStart,oldEnd){
   const minutes=s=>/^([01]\d|2[0-3]):[0-5]\d$/.test(s||'')?Number(s.slice(0,2))*60+Number(s.slice(3)):NaN;
@@ -15237,10 +15301,12 @@ async function rtOpenBulk(){
       <label class="rt-field-control">Fecha<select data-id="date"></select></label>
       <label class="rt-field-control">Grupo o negocio<input data-id="search" placeholder="Buscar colegio o número"></label>
     </div>
+    <div class="rt-selection-tools"><button type="button" data-id="addActivity">+ Agregar actividad</button><button type="button" data-id="moveSelected">Trasladar seleccionadas a otro día</button></div>
+    <div data-id="structPanel" hidden class="rt-struct-panel"></div>
     <p class="rt-section-title">2. Seleccionar actividades</p>
     <div class="rt-selection-tools" data-id="selectTools"><button type="button" data-id="visible">Seleccionar visibles</button><button type="button" data-id="all">Todos los resultados</button><button type="button" data-id="clear">Limpiar</button><strong data-id="count"></strong></div>
     <label class="rt-check-title" data-id="durationToggle"><input type="checkbox" data-id="keepDuration"> Mantener duración original al cambiar inicio</label>
-    <div data-id="matrixTools" hidden class="rt-tl-tools"><small>Arrastra horizontalmente en pasos de 30 min · extremo derecho: duración · doble clic o Enter: horario exacto. Borde rojo = posible superposición.</small></div>
+    <div data-id="matrixTools" hidden class="rt-tl-tools"><small>Arrastra horizontalmente en pasos de 30 min · extremo derecho: duración · doble clic o Enter: editar horario o trasladar · clic derecho: trasladar · arrastra los pendientes sin hora a la fila del grupo. Borde rojo = posible superposición.</small></div>
     <div data-id="rows"></div>
     <div data-id="blockFields">
     <p class="rt-section-title">3. Modificar únicamente los campos marcados</p>
@@ -15261,6 +15327,84 @@ async function rtOpenBulk(){
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   let busy=false,groups=[],rows=[],selected=new Set(),plans=[],services=[],generation=0,loadingDest=false,finished=false;
   const draftMap=new Map();
+  let baseRows=[],destRecords=[],nextRowId=0;
+  const ids=new Map();
+  const stableId=r=>{const k=rtDraftKey(r);if(!ids.has(k))ids.set(k,nextRowId++);return ids.get(k);};
+  function syncRows(){
+    const result=[],seen=new Set();
+    for(const r of [...baseRows,...draftMap.values()].filter(r=>destRecords.some(x=>x.g.id===r.g.id))){
+      const key=rtDraftKey(r);if(seen.has(key))continue;seen.add(key);
+      const draft=draftMap.get(key);if(r.isNew&&!draft)continue;
+      const next={...r,...(draft||{}),originFecha:rtDraftSource(r),fecha:draft?rtDraftTarget(draft):r.fecha,id:stableId(r)};
+      const a={...next.a,...(draft?.patch||{})};
+      if(!rtBulkDestinationMatches(next.g,a,next.maps,q('dest').value))continue;
+      // Preserve the catalog key for an existing occurrence; new rows use their service key.
+      result.push(next);
+    }
+    rows=result;
+  }
+  function availableDates(){return [...new Set(destRecords.flatMap(({g})=>Object.keys(g.itinerario||{}).filter(f=>isFechaReal(f)&&Array.isArray(g.itinerario[f]))))].sort(sortDiasItinerario);}
+  function showStruct(title,body){
+    invalidate();const panel=q('structPanel');panel.hidden=false;panel.innerHTML='<strong>'+esc(title)+'</strong>'+body+'<button type="button" data-struct-cancel>Cancelar</button>';
+    panel.querySelector('[data-struct-cancel]').onclick=()=>{panel.hidden=true;panel.innerHTML='';};
+    return panel;
+  }
+  function closeStruct(){q('structPanel').hidden=true;q('structPanel').innerHTML='';}
+  function finishStruct(next){draftMap.clear();for(const [k,v] of next)draftMap.set(k,v);closeStruct();selected.clear();invalidate();syncRows();actOptions();drawDraft();}
+  function newActivity(){
+    if(busy||loadingDest||finished)return;
+    const date=q('date').value;if(!date){rtToast('Selecciona una fecha específica.',true);return;}
+    const eligible=destRecords.filter(({g})=>Array.isArray(g.itinerario?.[date]));
+    const panel=showStruct('Agregar actividad · '+date,'<label>Servicio del catálogo<select data-add-service><option value="">Seleccionar servicio</option>'+services.map((v,i)=>'<option value="'+i+'">'+esc(v.nombre)+' · '+esc(v.destino)+'</option>').join('')+'</select></label><div class="rt-struct-groups"></div><label><input type="checkbox" data-add-all> Seleccionar todos los compatibles</label><div class="rt-fields"><label>Inicio (opcional)<input type="time" data-add-start></label><label>Término (opcional)<input type="time" data-add-end></label><label>Duración si queda pendiente (minutos)<input type="number" min="1" max="1439" value="60" data-add-duration></label></div><button type="button" data-add-apply>Añadir al borrador</button>');
+    const svEl=panel.querySelector('[data-add-service]'),list=panel.querySelector('.rt-struct-groups'),all=panel.querySelector('[data-add-all]');
+    let candidates=[];
+    function showGroups(){
+      const sv=svEl.value===''?null:services[Number(svEl.value)];
+      candidates=sv?eligible.filter(({g,maps})=>getAnoTarifaGrupo(g)===sv.anoTarifa&&maps.packs.some(x=>String(x.id)===String(sv.id)&&K(x.destino)===K(sv.destino))):[];
+      list.innerHTML=candidates.map(({g},i)=>'<label><input type="checkbox" data-add-group="'+i+'"> '+esc(g.numeroNegocio)+' · '+esc(g.nombreGrupo)+' · '+esc(groupInfo(g).pax)+'</label>').join('')||'Selecciona un servicio compatible.';
+      all.checked=false;
+    }
+    svEl.onchange=showGroups;all.onchange=()=>list.querySelectorAll('input').forEach(el=>el.checked=all.checked);
+    panel.querySelector('[data-add-apply]').onclick=()=>{
+      try{
+        const sv=svEl.value===''?null:services[Number(svEl.value)];
+        const picked=[...list.querySelectorAll('input:checked')].map(el=>candidates[Number(el.dataset.addGroup)]);
+        if(!sv||!picked.length)throw Error('Selecciona servicio y grupos.');
+        const start=panel.querySelector('[data-add-start]').value,end=panel.querySelector('[data-add-end]').value,duration=Number(panel.querySelector('[data-add-duration]').value);
+        if(!!start!==!!end)throw Error('Completa ambas horas o déjalas vacías.');
+        if(!Number.isInteger(duration)||duration<1||duration>1439)throw Error('Duración inválida.');
+        const next=new Map(draftMap);
+        for(const {g,maps} of picked){
+          const adults=Number(g.adultos)||0,students=Number(g.estudiantes)||0;
+          const pax=g.cantidadgrupo!==null&&g.cantidadgrupo!==undefined&&g.cantidadgrupo!==''?Number(g.cantidadgrupo):adults+students;
+          const a={actividad:sv.nombre,servicioId:sv.id,servicioNombre:sv.nombre,servicioDestino:sv.destino,horaInicio:start,horaFin:end,adultos:adults,estudiantes:students,pasajeros:Number.isFinite(pax)?pax:adults+students,notas:'',revision:'pendiente'};
+          const r={g,maps,a,fecha:date,originFecha:date,idx:'new:'+crypto.randomUUID(),isNew:true,pendingDuration:duration,resolved:{dest:K(sv.destino),pack:sv},key:rtServiceKey(a,{dest:K(sv.destino),pack:sv},g.destino),dayFingerprint:rtFingerprint(g.itinerario[date])};
+          rtDraftUpsert(next,r,{});
+        }
+        finishStruct(next);rtToast('Actividades añadidas al borrador.');
+      }catch(e){rtToast(e.message,true);}
+    };
+  }
+  function moveActivities(list){
+    if(busy||loadingDest||finished||!list.length){rtToast('Selecciona actividades para trasladar.',true);return;}
+    const dates=availableDates().filter(f=>list.every(r=>Array.isArray(r.g.itinerario?.[f])));
+    const panel=showStruct('Trasladar '+list.length+' actividad(es)','<label>Día de destino<select data-move-date><option value="">Seleccionar fecha</option>'+dates.map(f=>'<option value="'+esc(f)+'">'+esc(formatDiaItinerario(f))+'</option>').join('')+'</select></label><label><input type="checkbox" data-keep-time> Conservar horario actual</label><button type="button" data-move-apply>Trasladar al borrador</button>');
+    panel.querySelector('[data-move-apply]').onclick=()=>{
+      try{
+        const date=panel.querySelector('[data-move-date]').value,keep=panel.querySelector('[data-keep-time]').checked;
+        if(!date||!dates.includes(date))throw Error('Selecciona una fecha válida para todos los grupos.');
+        const next=new Map(draftMap);
+        for(const r of list){
+          if(r.fecha===date)continue;
+          const current=effective(r),interval=rtTimelineInterval(current),duration=interval?Math.max(1,interval.end-interval.start):(r.pendingDuration||60);
+          rtDraftUpsert(next,{...r,pendingDuration:duration},{__targetFecha:date,...(keep?{}:{horaInicio:'',horaFin:''})});
+        }
+        finishStruct(next);rtToast('Traslado incorporado al borrador.');
+      }catch(e){rtToast(e.message,true);}
+    };
+  }
+  q('addActivity').onclick=newActivity;
+  q('moveSelected').onclick=()=>moveActivities(matches().filter(r=>selected.has(r.id)));
   let coordDirectory={byId:new Map(),byEmail:new Map()};
   const groupInfo=g=>rtBulkGroupInfo(g,coordDirectory);
   const effective=r=>({...r.a,...(draftMap.get(rtDraftKey(r))?.patch||{})});
@@ -15273,16 +15417,16 @@ async function rtOpenBulk(){
   function drawDraft(){
     q('draftCount').textContent=draftMap.size+' cambios sin guardar';
     q('draftPanel').querySelector('summary').textContent='Ver cambios acumulados ('+draftMap.size+')';
-    q('draftRows').innerHTML=[...draftMap.values()].map((r,i)=>'<div class="rt-draft-line"><span><strong>'+esc(r.g.numeroNegocio)+' · '+esc(r.g.nombreGrupo)+'</strong><br>'+esc(r.fecha)+' · '+esc(rtNombreVisible(r.a))+' '+esc(r.a.horaInicio)+'–'+esc(r.a.horaFin)+' → '+esc(rtNombreVisible(effective(r)))+' '+esc(effective(r).horaInicio)+'–'+esc(effective(r).horaFin)+'</span><button type="button" data-undo="'+i+'">Quitar</button></div>').join('')||'<p>Sin cambios acumulados.</p>';
+    q('draftRows').innerHTML=[...draftMap.values()].map((r,i)=>'<div class="rt-draft-line"><span><strong>'+esc(r.g.numeroNegocio)+' · '+esc(r.g.nombreGrupo)+'</strong><br>'+esc(r.isNew?'Nueva · '+rtDraftTarget(r):rtDraftSource(r)+(rtDraftSource(r)!==rtDraftTarget(r)?' → '+rtDraftTarget(r):''))+' · '+esc(rtNombreVisible(r.a))+' '+esc(r.a.horaInicio)+'–'+esc(r.a.horaFin)+' → '+esc(rtNombreVisible(effective(r)))+' '+esc(effective(r).horaInicio)+'–'+esc(effective(r).horaFin)+'</span><button type="button" data-undo="'+i+'">Quitar</button></div>').join('')||'<p>Sin cambios acumulados.</p>';
     const keys=[...draftMap.keys()];
-    q('draftRows').querySelectorAll('[data-undo]').forEach(el=>el.onclick=()=>{draftMap.delete(keys[Number(el.dataset.undo)]);invalidate();draw();drawDraft();});
+    q('draftRows').querySelectorAll('[data-undo]').forEach(el=>el.onclick=()=>{draftMap.delete(keys[Number(el.dataset.undo)]);selected.clear();invalidate();actOptions();drawDraft();});
     q('resetDraft').disabled=!draftMap.size;
   }
   function updateMode(){
-    d.querySelector('.rt-tl-exact')?.remove();q('activityFilter').hidden=isMatrix();q('selectTools').hidden=isMatrix();q('blockFields').hidden=isMatrix();q('matrixTools').hidden=!isMatrix();q('durationToggle').hidden=isMatrix();
+    d.querySelector('.rt-tl-exact')?.remove();closeStruct();q('moveSelected').hidden=isMatrix();q('activityFilter').hidden=isMatrix();q('selectTools').hidden=isMatrix();q('blockFields').hidden=isMatrix();q('matrixTools').hidden=!isMatrix();q('durationToggle').hidden=isMatrix();
     selected.clear();invalidate();draw();
   }
-  q('resetDraft').onclick=()=>{if(draftMap.size&&confirm('¿Descartar todos los cambios del borrador?')){draftMap.clear();invalidate();draw();drawDraft();}};
+  q('resetDraft').onclick=()=>{if(draftMap.size&&confirm('¿Descartar todos los cambios del borrador?')){draftMap.clear();selected.clear();invalidate();actOptions();drawDraft();}};
   q('mode').onchange=updateMode;
   q('close').onclick=close;d.addEventListener('cancel',e=>{e.preventDefault();close();});
   function matches(){return isMatrix()?rows:rows.filter(r=>r.key===q('act').value);}
@@ -15315,7 +15459,7 @@ async function rtOpenBulk(){
         items.push('<div tabindex="0" role="button" aria-label="'+esc(name+' '+a.horaInicio+' a '+a.horaFin)+'" title="'+esc(name+' · '+a.horaInicio+' – '+a.horaFin+' · doble clic para editar')+'" class="rt-tl-block '+(changed?'rt-tl-changed ':'')+(conflict?'rt-tl-conflict':'')+'" data-tl-id="'+r.id+'" style="left:'+left+'px;top:'+(6+lane*55)+'px;width:'+blockWidth+'px;background:'+rtTimelineColor(r.key)+'"><span class="rt-tl-name">'+esc(name)+'</span><span class="rt-tl-hours">'+esc(a.horaInicio)+'–'+esc(a.horaFin)+'</span><span class="rt-tl-resize" title="Arrastra para cambiar término"></span></div>');
       }
       const height=Math.max(67,lanes.length*55+12);
-      return '<div class="rt-tl-row"><div class="rt-tl-group"><strong>'+esc(rs[0].g.numeroNegocio)+' · '+esc(rs[0].g.nombreGrupo)+'</strong><small>'+esc(rs[0].g.destino)+'</small><small class="rt-tl-coordinator">Coord.: '+esc(groupInfo(rs[0].g).coordinador)+'</small><small class="rt-tl-pax">'+esc(groupInfo(rs[0].g).pax)+'</small>'+invalid.map(r=>'<button type="button" data-exact-id="'+r.id+'">Sin hora: '+esc(rtNombreVisible(effective(r)))+'</button>').join('')+'</div><div class="rt-tl-track" style="width:'+width+'px;min-height:'+height+'px">'+items.join('')+'</div></div>';
+      return '<div class="rt-tl-row"><div class="rt-tl-group"><strong>'+esc(rs[0].g.numeroNegocio)+' · '+esc(rs[0].g.nombreGrupo)+'</strong><small>'+esc(rs[0].g.destino)+'</small><small class="rt-tl-coordinator">Coord.: '+esc(groupInfo(rs[0].g).coordinador)+'</small><small class="rt-tl-pax">'+esc(groupInfo(rs[0].g).pax)+'</small>'+invalid.map(r=>'<button type="button" draggable="true" data-exact-id="'+r.id+'">Sin hora: '+esc(rtNombreVisible(effective(r)))+' · '+esc(draftMap.get(rtDraftKey(r))?.pendingDuration||r.pendingDuration||60)+' min</button>').join('')+'</div><div class="rt-tl-track" style="width:'+width+'px;min-height:'+height+'px">'+items.join('')+'</div></div>';
     }).join('');
     host.innerHTML='<div class="rt-timeline" style="--rt-slot:'+slotPx+'px;--rt-timewidth:'+width+'px"><div class="rt-tl-header"><div class="rt-tl-group">Grupo</div><div class="rt-tl-axis" style="width:'+width+'px">'+ticks+'</div></div>'+rowsHTML+'</div>';
     if(scroll){host.scrollLeft=scroll.left;host.scrollTop=scroll.top;}else{host.scrollLeft=Math.max(0,((valid.length?Math.min(...valid.map(i=>i.start)):480)-60)*px);host.scrollTop=0;}
@@ -15325,20 +15469,37 @@ async function rtOpenBulk(){
       invalidate();
       const a=effective(r);
       const form=document.createElement('div');form.className='rt-tl-exact';
-      form.innerHTML='<strong>'+esc(rtNombreVisible(a))+'</strong><label>Inicio<input type="time" value="'+esc(a.horaInicio)+'"></label><label>Término<input type="time" value="'+esc(a.horaFin)+'"></label><button type="button" data-action="apply">Aplicar al borrador</button><button type="button" data-action="cancel">Cancelar</button>';
+      form.innerHTML='<strong>'+esc(rtNombreVisible(a))+'</strong><label>Inicio<input type="time" value="'+esc(a.horaInicio)+'"></label><label>Término<input type="time" value="'+esc(a.horaFin)+'"></label><button type="button" data-action="apply">Aplicar al borrador</button><button type="button" data-action="move">Trasladar a otro día</button><button type="button" data-action="cancel">Cancelar</button>';
       d.querySelector('.rt-tl-exact')?.remove();q('matrixTools').append(form);
       const [start,end]=form.querySelectorAll('input');
       form.querySelector('[data-action="cancel"]').onclick=()=>form.remove();
+      form.querySelector('[data-action="move"]').onclick=()=>{form.remove();moveActivities([r]);};
       form.querySelector('[data-action="apply"]').onclick=()=>{
         if(rtTimeMinutes(start.value)===null||rtTimeMinutes(end.value)===null){rtToast('Completa ambas horas.',true);return;}
         rtDraftUpsert(draftMap,r,{horaInicio:start.value,horaFin:end.value});form.remove();invalidate();drawDraft();drawTimeline();
       };
       start.focus();
     }
-    host.querySelectorAll('[data-exact-id]').forEach(el=>el.onclick=()=>exact(findRow(el.dataset.exactId)));
+    host.querySelectorAll('[data-exact-id]').forEach(el=>{
+      el.onclick=()=>exact(findRow(el.dataset.exactId));
+      el.ondragstart=e=>{e.dataTransfer.setData('text/plain',el.dataset.exactId);e.dataTransfer.effectAllowed='move';};
+    });
+    host.querySelectorAll('.rt-tl-row').forEach((row,index)=>{
+      const gid=[...sets.keys()][index],track=row.querySelector('.rt-tl-track');
+      track.ondragover=e=>{e.preventDefault();e.dataTransfer.dropEffect='move';};
+      track.ondrop=e=>{
+        e.preventDefault();const r=findRow(e.dataTransfer.getData('text/plain'));
+        if(!r||r.g.id!==gid||rtTimelineInterval(effective(r))||busy||finished)return;
+        const start=Math.max(0,Math.min(1410,Math.round((e.clientX-track.getBoundingClientRect().left)/px/30)*30));
+        const duration=draftMap.get(rtDraftKey(r))?.pendingDuration||r.pendingDuration||60;
+        rtDraftUpsert(draftMap,r,{horaInicio:rtTimeHHMM(start),horaFin:rtTimeHHMM(start+duration)});
+        invalidate();drawDraft();draw();
+      };
+    });
     host.querySelectorAll('[data-tl-id]').forEach(el=>{
       const r=findRow(el.dataset.tlId),a=effective(r),interval=rtTimelineInterval(a);
       el.ondblclick=e=>{e.preventDefault();exact(r);};
+      el.oncontextmenu=e=>{e.preventDefault();moveActivities([r]);};
       el.onkeydown=e=>{
         if(e.key==='Enter'||e.key===' '){e.preventDefault();exact(r);return;}
         if(!['ArrowLeft','ArrowRight'].includes(e.key)||busy||finished)return;
@@ -15373,6 +15534,7 @@ async function rtOpenBulk(){
     });
   }
   function draw(){
+    syncRows();
     if(isMatrix()){drawTimeline();return;}
     const list=visible(),dates=[...new Set(list.map(r=>r.fecha))].sort(sortDiasItinerario);
     q('rows').innerHTML=dates.map(f=>{const rs=list.filter(r=>r.fecha===f);return '<div class="rt-date"><label><input type="checkbox" data-date="'+esc(f)+'" '+(rs.every(r=>selected.has(r.id))?'checked':'')+'> '+esc(formatDiaItinerario(f))+' · '+rs.length+' actividades</label></div>'+rs.map(r=>'<label class="rt-line"><input type="checkbox" data-row="'+r.id+'" '+(selected.has(r.id)?'checked':'')+'><span style="flex:1">'+esc(r.g.numeroNegocio)+' · '+esc(r.g.nombreGrupo)+'<br><small>'+esc(rtNombreVisible(effective(r)))+(draftMap.has(rtDraftKey(r))?' · BORRADOR':'')+' · '+esc(r.g.destino)+'</small><br><small class="rt-tl-coordinator">Coord.: '+esc(groupInfo(r.g).coordinador)+'</small><br><small class="rt-tl-pax">'+esc(groupInfo(r.g).pax)+'</small></span><span>'+esc(effective(r).horaInicio)+' – '+esc(effective(r).horaFin)+'</span></label>').join('');}).join('')||'Sin coincidencias.';
@@ -15383,11 +15545,12 @@ async function rtOpenBulk(){
   function chooseActivity(){
     selected.clear();invalidate();
     const oldDate=q('date').value;
-    setOptions(q('date'),[['','Todas las fechas'],...[...new Set(rows.map(r=>r.fecha))].sort(sortDiasItinerario).map(f=>[f,formatDiaItinerario(f)])]);
+    setOptions(q('date'),[['','Todas las fechas'],...availableDates().map(f=>[f,formatDiaItinerario(f)])]);
     if([...q('date').options].some(o=>o.value===oldDate))q('date').value=oldDate;
     draw();
   }
   function actOptions(){
+    syncRows();
     const map=new Map();rows.forEach(r=>map.set(r.key,(r.resolved.pack?.nombre||r.a.servicioNombre||r.a.actividad)+(r.resolved.dest?' · '+r.resolved.dest:'')));
     const old=q('act').value;
     setOptions(q('act'),[['','Selecciona actividad'],...[...map].filter(([key,n])=>K(n).includes(K(q('searchAct').value))||rows.some(r=>r.key===key&&K(rtNombreVisible(r.a)).includes(K(q('searchAct').value)))).sort((a,b)=>a[1].localeCompare(b[1],'es'))]);
@@ -15395,7 +15558,7 @@ async function rtOpenBulk(){
     chooseActivity();
   }
   async function destination(){
-    d.querySelector('.rt-tl-exact')?.remove();const gen=++generation;selected.clear();invalidate();rows=[];services=[];loadingDest=true;
+    d.querySelector('.rt-tl-exact')?.remove();closeStruct();const gen=++generation;selected.clear();invalidate();rows=[];baseRows=[];destRecords=[];services=[];loadingDest=true;
     const dest=q('dest').value, combined=rtDestParts(dest).length>1;
     q('searchAct').value='';actOptions();
     q('status').textContent='Buscando actividades del destino y programas combinados…';
@@ -15405,6 +15568,7 @@ async function rtOpenBulk(){
         rtDestParts(g.destino).includes(dest)||Object.values(g.itinerario||{}).some(arr=>Array.isArray(arr)&&arr.some(a=>K(a?.servicioDestino)===dest)));
       const records=await Promise.all(gs.map(async g=>({g,maps:await catalogFor(g)})));
       if(gen!==generation||!d.isConnected)return;
+      destRecords=records;
       const distinct=new Map();
       for(const {g,maps} of records){
         for(const [fecha,arr] of Object.entries(g.itinerario||{}))if(isFechaReal(fecha)&&Array.isArray(arr))arr.forEach((a,idx)=>{
@@ -15427,6 +15591,7 @@ async function rtOpenBulk(){
         const name=JSON.stringify([r.resolved.dest||K(r.g.destino),K(r.a.actividad)]);
         if(linked.get(name)?.size===1)r.key=[...linked.get(name)][0];
       }
+      baseRows=rows.slice();
       services=[...distinct.values()].sort((a,b)=>a.nombre.localeCompare(b.nombre,'es'));
       setOptions(q('replacement'),[['','Selecciona servicio'],...services.map((p,i)=>[String(i),p.nombre+' · '+p.destino])]);
       actOptions();
@@ -15435,7 +15600,7 @@ async function rtOpenBulk(){
     }finally{if(gen===generation)loadingDest=false;}
   }
   q('dest').onchange=()=>destination().catch(e=>rtToast(e.message,true));q('searchAct').oninput=actOptions;q('act').onchange=chooseActivity;
-  q('date').onchange=()=>{d.querySelector('.rt-tl-exact')?.remove();selected.clear();invalidate();draw();};q('search').oninput=()=>{invalidate();draw();};
+  q('date').onchange=()=>{closeStruct();d.querySelector('.rt-tl-exact')?.remove();selected.clear();invalidate();draw();};q('search').oninput=()=>{invalidate();draw();};
   q('visible').onclick=()=>{visible().forEach(r=>selected.add(r.id));invalidate();draw();};
   q('all').onclick=()=>{matches().filter(r=>!q('date').value||r.fecha===q('date').value).forEach(r=>selected.add(r.id));invalidate();draw();};
   q('clear').onclick=()=>{selected.clear();invalidate();draw();};
@@ -15470,20 +15635,24 @@ async function rtOpenBulk(){
     if(busy||loadingDest||finished)return;invalidate();
     if(d.querySelector('.rt-tl-exact')){q('result').textContent='Aplica o cancela primero el horario exacto abierto.';return;}
     if(!draftMap.size){q('result').textContent='Primero incorpora cambios al borrador.';return;}
+    if(!q('structPanel').hidden){q('result').textContent='Aplica o cancela primero la operación abierta.';return;}
     plans=[...draftMap.values()];
-    const days=new Map();
-    for(const r of plans){const k=JSON.stringify([r.g.id,r.fecha]);if(!days.has(k))days.set(k,{g:r.g,fecha:r.fecha});}
+    const days=new Map(),byGroup=new Map();
+    for(const r of plans){if(!byGroup.has(r.g.id))byGroup.set(r.g.id,[]);byGroup.get(r.g.id).push(r);for(const fecha of [rtDraftSource(r),rtDraftTarget(r)])days.set(JSON.stringify([r.g.id,fecha]),{g:r.g,fecha});}
+    let missing=0;
     q('result').textContent=[...days.values()].map(({g,fecha})=>{
-      const original=g.itinerario[fecha]||[];
-      const acts=original.map((a,idx)=>{const p=draftMap.get(JSON.stringify([g.id,fecha,idx]));return {a:{...a,...(p?.patch||{})},old:a,changed:!!p,idx};}).sort((a,b)=>String(a.a.horaInicio||'').localeCompare(String(b.a.horaInicio||'')));
+      const projected=rtDraftProjectGroup(g,byGroup.get(g.id)).days.get(fecha)||[];
+      const acts=projected.map(x=>({...x,changed:!!x.r})).sort((a,b)=>String(a.a.horaInicio||'99:99').localeCompare(String(b.a.horaInicio||'99:99')));
       const conflicts=[];
+      for(const x of acts)if(x.changed&&!rtTimelineInterval(x.a))missing++;
       for(let i=0;i<acts.length;i++)for(let j=i+1;j<acts.length;j++)if((acts[i].changed||acts[j].changed)&&rtOverlap(acts[i].a,acts[j].a))conflicts.push(rtNombreVisible(acts[i].a)+' / '+rtNombreVisible(acts[j].a));
-      return g.numeroNegocio+' · '+g.nombreGrupo+' · '+fecha+'\n'+acts.map(x=>(x.changed?'✓ ':'  ')+(x.a.horaInicio||'--:--')+'–'+(x.a.horaFin||'--:--')+' · '+rtNombreVisible(x.a)+(x.changed?' (antes: '+rtNombreVisible(x.old)+' '+x.old.horaInicio+'–'+x.old.horaFin+')':'')).join('\n')+(conflicts.length?'\n⚠ Posibles superposiciones: '+conflicts.join('; '):'');
+      return g.numeroNegocio+' · '+g.nombreGrupo+' · '+fecha+'\n'+acts.map(x=>(x.changed?'✓ ':'  ')+(x.a.horaInicio||'SIN HORA')+'–'+(x.a.horaFin||'--:--')+' · '+rtNombreVisible(x.a)).join('\n')+(conflicts.length?'\n⚠ Posibles superposiciones: '+conflicts.join('; '):'');
     }).join('\n\n');
+    if(missing){q('result').textContent='⚠ '+missing+' actividades del borrador sin horario. Asígnales hora antes de guardar.\n\n'+q('result').textContent;plans=[];return;}
     q('save').disabled=false;
   };
   q('save').onclick=async()=>{
-    if(busy||!plans.length||!confirm('¿Guardar '+plans.length+' modificaciones? Revisa las advertencias antes de continuar.'))return;
+    if(busy||!plans.length||!q('structPanel').hidden||d.querySelector('.rt-tl-exact')||!confirm('¿Guardar '+plans.length+' modificaciones? Revisa las advertencias antes de continuar.'))return;
     busy=true;const pending=plans.slice();const controls=[...d.querySelectorAll('button,input,select')];controls.forEach(el=>el.disabled=true);
     const batchId=crypto.randomUUID(),byGroup=new Map(),ok=[],errors=[],warnings=[];
     pending.forEach(r=>{if(!byGroup.has(r.g.id))byGroup.set(r.g.id,[]);byGroup.get(r.g.id).push(r);});
@@ -15492,7 +15661,7 @@ async function rtOpenBulk(){
       try{const w=await rtBulkCommit(rs,batchId);ok.push(...rs);warnings.push(...w.map(msg=>rs[0].g.numeroNegocio+' · '+msg));}catch(e){errors.push(...rs.map(r=>({r,msg:e.message}))); }
     }
     const affected=ok.filter(r=>r.g.id===selectNum.value);
-    if(affected.length)await rtRefreshDays(affected.map(r=>r.fecha),'',affected.map(r=>[r.fecha,r.idx]));
+    if(affected.length)await rtRefreshDays(affected.flatMap(r=>[rtDraftSource(r),rtDraftTarget(r)]),'',[]);
     q('status').textContent='Operación finalizada: '+ok.length+' actividades guardadas; '+errors.length+' sin guardar.';
     q('result').textContent=[...ok.map(r=>'✓ '+r.g.numeroNegocio+' · '+r.fecha+' · '+r.a.actividad),...errors.map(({r,msg})=>'⚠ '+r.g.numeroNegocio+' · '+r.fecha+' · '+msg),...warnings.map(w=>'⚠ Guardado, revisar alerta: '+w)].join('\n');
     rtToast(q('status').textContent+(warnings.length?' · '+warnings.length+' alertas por revisar.':''),!!(errors.length||warnings.length));
