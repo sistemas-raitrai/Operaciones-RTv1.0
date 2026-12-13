@@ -15238,10 +15238,10 @@ function rtTimelineInterval(a){
 function rtTimelineMove(interval,delta,resize=false){
   if(resize){
     // A single itinerary occurrence cannot represent 24 hours or more.
-    const end=Math.min(interval.start+1439,Math.max(interval.start+1,Math.round((interval.end+delta)/30)*30));
+    const end=Math.min(interval.start+1439,Math.max(Math.ceil((interval.start+15)/15)*15,Math.round((interval.end+delta)/15)*15));
     return {horaFin:rtTimeHHMM(end)};
   }
-  const start=Math.max(0,Math.min(1410,Math.round((interval.start+delta)/30)*30));
+  const start=Math.max(0,Math.min(1425,Math.round((interval.start+delta)/15)*15));
   return {horaInicio:rtTimeHHMM(start),horaFin:rtTimeHHMM(start+interval.end-interval.start)};
 }
 function rtTimelineColor(key){
@@ -15307,7 +15307,7 @@ async function rtOpenBulk(){
     <p class="rt-section-title">2. Seleccionar actividades</p>
     <div class="rt-selection-tools" data-id="selectTools"><button type="button" data-id="visible">Seleccionar visibles</button><button type="button" data-id="all">Todos los resultados</button><button type="button" data-id="clear">Limpiar</button><strong data-id="count"></strong></div>
     <label class="rt-check-title" data-id="durationToggle"><input type="checkbox" data-id="keepDuration"> Mantener duración original al cambiar inicio</label>
-    <div data-id="matrixTools" hidden class="rt-tl-tools"><small>Arrastra horizontalmente en pasos de 30 min · extremo derecho: duración · doble clic o Enter: editar horario o trasladar · clic derecho: trasladar · arrastra los pendientes sin hora a la fila del grupo. Borde rojo = posible superposición.</small></div>
+    <div data-id="matrixTools" hidden class="rt-tl-tools"><small>Arrastra horizontalmente en pasos de 15 min · extremo derecho: duración · doble clic o Enter: editar horario o trasladar · clic derecho: trasladar · arrastra los pendientes sin hora a la fila del grupo. Borde rojo = posible superposición.</small></div>
     <div data-id="rows"></div>
     <div data-id="blockFields">
     <p class="rt-section-title">3. Modificar únicamente los campos marcados</p>
@@ -15502,12 +15502,12 @@ async function rtOpenBulk(){
     host.querySelectorAll('[data-add-row]').forEach(el=>el.onclick=()=>newActivity(el.dataset.addRow));
     host.querySelectorAll('.rt-tl-row').forEach((row,index)=>{
       const gid=[...sets.keys()][index],track=row.querySelector('.rt-tl-track');
-      track.ondblclick=e=>{if(e.target.closest('.rt-tl-block')||busy||finished)return;const start=Math.max(0,Math.min(1410,Math.floor((e.clientX-track.getBoundingClientRect().left)/px/30)*30));newActivity(gid,rtTimeHHMM(start));};
+      track.ondblclick=e=>{if(e.target.closest('.rt-tl-block')||busy||finished)return;const start=Math.max(0,Math.min(1425,Math.floor((e.clientX-track.getBoundingClientRect().left)/px/15)*15));newActivity(gid,rtTimeHHMM(start));};
       track.ondragover=e=>{e.preventDefault();e.dataTransfer.dropEffect='move';};
       track.ondrop=e=>{
         e.preventDefault();const r=findRow(e.dataTransfer.getData('text/plain'));
         if(!r||r.g.id!==gid||rtTimelineInterval(effective(r))||busy||finished)return;
-        const start=Math.max(0,Math.min(1410,Math.round((e.clientX-track.getBoundingClientRect().left)/px/30)*30));
+        const start=Math.max(0,Math.min(1425,Math.round((e.clientX-track.getBoundingClientRect().left)/px/15)*15));
         const duration=draftMap.get(rtDraftKey(r))?.pendingDuration||r.pendingDuration||60;
         rtDraftUpsert(draftMap,r,{horaInicio:rtTimeHHMM(start),horaFin:rtTimeHHMM(start+duration)});
         invalidate();drawDraft();draw();
@@ -15520,7 +15520,7 @@ async function rtOpenBulk(){
       el.onkeydown=e=>{
         if(e.key==='Enter'||e.key===' '){e.preventDefault();exact(r);return;}
         if(!['ArrowLeft','ArrowRight'].includes(e.key)||busy||finished)return;
-        e.preventDefault();rtDraftUpsert(draftMap,r,rtTimelineMove(interval,e.key==='ArrowLeft'?-30:30,e.shiftKey));invalidate();drawDraft();drawTimeline();
+        e.preventDefault();rtDraftUpsert(draftMap,r,rtTimelineMove(interval,e.key==='ArrowLeft'?-15:15,e.shiftKey));invalidate();drawDraft();drawTimeline();
         host.querySelector('[data-tl-id="'+r.id+'"]')?.focus({preventScroll:true});
       };
       el.onpointerdown=e=>{
