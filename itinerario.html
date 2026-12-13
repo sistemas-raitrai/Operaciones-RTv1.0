@@ -850,6 +850,16 @@ body.itinerario-page #rt-bulk-dialog{
 #rt-bulk-dialog .rt-line .rt-tl-coordinator{color:#40558d;font-weight:600}
 #rt-bulk-dialog .rt-line .rt-tl-pax{color:#25264a;font-weight:700}
 
+
+/* Creación/traslado masivo y actividades pendientes */
+#rt-bulk-dialog .rt-struct-panel{display:grid;gap:10px;border:1px solid #cbd5e5;border-radius:10px;background:#f4f6fb;padding:12px}
+#rt-bulk-dialog .rt-struct-panel[hidden]{display:none!important}
+#rt-bulk-dialog .rt-struct-panel button{justify-self:start}
+#rt-bulk-dialog .rt-struct-groups{max-height:25vh;overflow:auto;display:grid;gap:5px;background:white;padding:8px;border-radius:6px}
+#rt-bulk-dialog .rt-struct-groups label{display:flex!important;align-items:center;gap:9px;padding:6px!important;border-bottom:1px solid #e4e9f2}
+#rt-bulk-dialog .rt-struct-panel [data-add-apply],#rt-bulk-dialog .rt-struct-panel [data-move-apply],#rt-bulk-dialog [data-id="addActivity"]{background:#25264a!important;color:white!important}
+#rt-bulk-dialog .rt-tl-group [data-exact-id]{background:#fff3df!important;border-color:#e6c88d!important;color:#89510c!important;cursor:grab}
+
 </style>
 </head>
 <body class="itinerario-page">
@@ -1244,7 +1254,7 @@ body.itinerario-page #rt-bulk-dialog{
       document.getElementById('encabezado').innerHTML = html;
       await import('./firebase-init.js');
       await import('./script.js');      // Header: usuario, reloj, botones
-      await import('./itinerario.js?v=20261213-1');  // Lógica de esta página
+      await import('./itinerario.js?v=20261213-2');  // Lógica de esta página
     })();
   </script>
 
