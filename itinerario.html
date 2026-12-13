@@ -860,6 +860,10 @@ body.itinerario-page #rt-bulk-dialog{
 #rt-bulk-dialog .rt-struct-panel [data-add-apply],#rt-bulk-dialog .rt-struct-panel [data-move-apply],#rt-bulk-dialog [data-id="addActivity"]{background:#25264a!important;color:white!important}
 #rt-bulk-dialog .rt-tl-group [data-exact-id]{background:#fff3df!important;border-color:#e6c88d!important;color:#89510c!important;cursor:grab}
 
+
+#rt-bulk-dialog .rt-tl-group [data-add-row]{background:#edf1fa!important;color:#40558d!important;border-color:#cbd5e5!important;padding:4px 7px!important;min-height:25px!important;font-size:11px!important}
+#rt-bulk-dialog .rt-struct-panel [hidden]{display:none!important}
+#rt-bulk-dialog .rt-struct-panel textarea{width:100%;border:1px solid #cbd5e5;border-radius:7px;padding:8px;text-transform:none!important;font:inherit}
 </style>
 </head>
 <body class="itinerario-page">
@@ -1254,7 +1258,7 @@ body.itinerario-page #rt-bulk-dialog{
       document.getElementById('encabezado').innerHTML = html;
       await import('./firebase-init.js');
       await import('./script.js');      // Header: usuario, reloj, botones
-      await import('./itinerario.js?v=20261213-2');  // Lógica de esta página
+      await import('./itinerario.js?v=20261213-3');  // Lógica de esta página
     })();
   </script>
 
