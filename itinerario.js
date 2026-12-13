@@ -15185,6 +15185,41 @@ function rtTimelineColor(key){
   return palette[hash%palette.length];
 }
 
+// Datos de grupo para el modal (solo lectura).
+async function rtBulkCoordinatorDirectory(){
+  const byId=new Map(),byEmail=new Map();
+  try{
+    const snap=await getDocs(collection(db,'coordinadores'));
+    snap.forEach(d=>{
+      const x=d.data()||{}, nombre=String(x.nombre||x.Nombre||x.coordinador||'').trim();
+      const email=String(x.email||x.correo||x.mail||'').trim().toLowerCase();
+      if(nombre){byId.set(d.id,nombre);if(x.uid||x.userId)byId.set(String(x.uid||x.userId),nombre);if(email)byEmail.set(email,nombre);}
+    });
+  }catch(e){console.warn('Directorio de coordinadores no disponible:',e);}
+  return {byId,byEmail};
+}
+function rtBulkGroupInfo(g,directory){
+  const names=new Map(),arr=v=>Array.isArray(v)?v:(v&&typeof v==='object'?Object.values(v):(v?[v]:[]));
+  const id=v=>directory.byId.get(String(v??'').trim());
+  const email=v=>directory.byEmail.get(String(v??'').trim().toLowerCase());
+  const add=v=>{if(typeof v!=='string')return;const n=v.trim();if(n&&!n.includes('@'))names.set(K(n),n);};
+  const resolve=v=>{
+    if(!v)return;
+    if(typeof v==='object'){add(id(v.id||v.coordinadorId||v.uid)||email(v.email||v.correo)||v.nombre||v.Nombre||v.nombreCompleto);return;}
+    const direct=id(v)||email(v);if(direct)add(direct);
+    else if(typeof v==='string'&&/\s/.test(v.trim())&&!v.includes('@'))add(v);
+  };
+  for(const v of [g.coordinadorId,...arr(g.coordinadorIds),...arr(g.coordinadoresIds)])add(id(v));
+  for(const v of [g.coordinadorEmail,...arr(g.coordinadoresEmails),...Object.keys(g.coordinadoresEmailsObj||{})])add(email(v));
+  for(const v of [g.coordinador,...arr(g.coordinadores),g.asignadoCoordinador])resolve(v);
+  add(g.coordinadorNombre);add(g.nombreCoordinador);
+  const count=v=>v===null||v===undefined||String(v).trim()===''?null:(Number.isFinite(Number(v))&&Number(v)>=0?Number(v):null);
+  const adultos=count(g.adultos),estudiantes=count(g.estudiantes);
+  const plan=count(g.cantidadgrupo)??count(g.pax)??(adultos!==null||estudiantes!==null?(adultos||0)+(estudiantes||0):null);
+  const real=count(g.paxViajando?.total);
+  const pax=real!==null&&real>0?real:plan;
+  return {coordinador:[...names.values()].join(' / ')||'Sin coordinador informado',pax:pax===null?'Pax: sin dato':'Pax: '+pax+(real>0&&plan!==null&&real!==plan?' (plan: '+plan+')':'')};
+}
 async function rtOpenBulk(){
   if(revisionMode){rtToast('Sal del modo revisión antes de editar masivamente.',true);return;}
   if(document.getElementById('rt-bulk-dialog'))return;
@@ -15226,6 +15261,8 @@ async function rtOpenBulk(){
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   let busy=false,groups=[],rows=[],selected=new Set(),plans=[],services=[],generation=0,loadingDest=false,finished=false;
   const draftMap=new Map();
+  let coordDirectory={byId:new Map(),byEmail:new Map()};
+  const groupInfo=g=>rtBulkGroupInfo(g,coordDirectory);
   const effective=r=>({...r.a,...(draftMap.get(rtDraftKey(r))?.patch||{})});
   const isMatrix=()=>q('mode').value==='jornada';
   const catalogCache=new Map();
@@ -15278,7 +15315,7 @@ async function rtOpenBulk(){
         items.push('<div tabindex="0" role="button" aria-label="'+esc(name+' '+a.horaInicio+' a '+a.horaFin)+'" title="'+esc(name+' · '+a.horaInicio+' – '+a.horaFin+' · doble clic para editar')+'" class="rt-tl-block '+(changed?'rt-tl-changed ':'')+(conflict?'rt-tl-conflict':'')+'" data-tl-id="'+r.id+'" style="left:'+left+'px;top:'+(6+lane*55)+'px;width:'+blockWidth+'px;background:'+rtTimelineColor(r.key)+'"><span class="rt-tl-name">'+esc(name)+'</span><span class="rt-tl-hours">'+esc(a.horaInicio)+'–'+esc(a.horaFin)+'</span><span class="rt-tl-resize" title="Arrastra para cambiar término"></span></div>');
       }
       const height=Math.max(67,lanes.length*55+12);
-      return '<div class="rt-tl-row"><div class="rt-tl-group"><strong>'+esc(rs[0].g.numeroNegocio)+' · '+esc(rs[0].g.nombreGrupo)+'</strong><small>'+esc(rs[0].g.destino)+'</small>'+invalid.map(r=>'<button type="button" data-exact-id="'+r.id+'">Sin hora: '+esc(rtNombreVisible(effective(r)))+'</button>').join('')+'</div><div class="rt-tl-track" style="width:'+width+'px;min-height:'+height+'px">'+items.join('')+'</div></div>';
+      return '<div class="rt-tl-row"><div class="rt-tl-group"><strong>'+esc(rs[0].g.numeroNegocio)+' · '+esc(rs[0].g.nombreGrupo)+'</strong><small>'+esc(rs[0].g.destino)+'</small><small class="rt-tl-coordinator">Coord.: '+esc(groupInfo(rs[0].g).coordinador)+'</small><small class="rt-tl-pax">'+esc(groupInfo(rs[0].g).pax)+'</small>'+invalid.map(r=>'<button type="button" data-exact-id="'+r.id+'">Sin hora: '+esc(rtNombreVisible(effective(r)))+'</button>').join('')+'</div><div class="rt-tl-track" style="width:'+width+'px;min-height:'+height+'px">'+items.join('')+'</div></div>';
     }).join('');
     host.innerHTML='<div class="rt-timeline" style="--rt-slot:'+slotPx+'px;--rt-timewidth:'+width+'px"><div class="rt-tl-header"><div class="rt-tl-group">Grupo</div><div class="rt-tl-axis" style="width:'+width+'px">'+ticks+'</div></div>'+rowsHTML+'</div>';
     if(scroll){host.scrollLeft=scroll.left;host.scrollTop=scroll.top;}else{host.scrollLeft=Math.max(0,((valid.length?Math.min(...valid.map(i=>i.start)):480)-60)*px);host.scrollTop=0;}
@@ -15338,7 +15375,7 @@ async function rtOpenBulk(){
   function draw(){
     if(isMatrix()){drawTimeline();return;}
     const list=visible(),dates=[...new Set(list.map(r=>r.fecha))].sort(sortDiasItinerario);
-    q('rows').innerHTML=dates.map(f=>{const rs=list.filter(r=>r.fecha===f);return '<div class="rt-date"><label><input type="checkbox" data-date="'+esc(f)+'" '+(rs.every(r=>selected.has(r.id))?'checked':'')+'> '+esc(formatDiaItinerario(f))+' · '+rs.length+' actividades</label></div>'+rs.map(r=>'<label class="rt-line"><input type="checkbox" data-row="'+r.id+'" '+(selected.has(r.id)?'checked':'')+'><span style="flex:1">'+esc(r.g.numeroNegocio)+' · '+esc(r.g.nombreGrupo)+'<br><small>'+esc(rtNombreVisible(effective(r)))+(draftMap.has(rtDraftKey(r))?' · BORRADOR':'')+' · '+esc(r.g.destino)+' · '+esc(r.a.pasajeros??r.g.cantidadgrupo??'—')+' pax</small></span><span>'+esc(effective(r).horaInicio)+' – '+esc(effective(r).horaFin)+'</span></label>').join('');}).join('')||'Sin coincidencias.';
+    q('rows').innerHTML=dates.map(f=>{const rs=list.filter(r=>r.fecha===f);return '<div class="rt-date"><label><input type="checkbox" data-date="'+esc(f)+'" '+(rs.every(r=>selected.has(r.id))?'checked':'')+'> '+esc(formatDiaItinerario(f))+' · '+rs.length+' actividades</label></div>'+rs.map(r=>'<label class="rt-line"><input type="checkbox" data-row="'+r.id+'" '+(selected.has(r.id)?'checked':'')+'><span style="flex:1">'+esc(r.g.numeroNegocio)+' · '+esc(r.g.nombreGrupo)+'<br><small>'+esc(rtNombreVisible(effective(r)))+(draftMap.has(rtDraftKey(r))?' · BORRADOR':'')+' · '+esc(r.g.destino)+'</small><br><small class="rt-tl-coordinator">Coord.: '+esc(groupInfo(r.g).coordinador)+'</small><br><small class="rt-tl-pax">'+esc(groupInfo(r.g).pax)+'</small></span><span>'+esc(effective(r).horaInicio)+' – '+esc(effective(r).horaFin)+'</span></label>').join('');}).join('')||'Sin coincidencias.';
     q('count').textContent=selected.size+' seleccionadas / '+matches().length+' actividades';
     q('rows').querySelectorAll('[data-row]').forEach(el=>el.onchange=()=>{el.checked?selected.add(Number(el.dataset.row)):selected.delete(Number(el.dataset.row));invalidate();draw();});
     q('rows').querySelectorAll('[data-date]').forEach(el=>el.onchange=()=>{list.filter(r=>r.fecha===el.dataset.date).forEach(r=>el.checked?selected.add(r.id):selected.delete(r.id));invalidate();draw();});
@@ -15466,7 +15503,7 @@ async function rtOpenBulk(){
     q('close').textContent='Cerrar / volver a consultar';
     if(errors.length)q('result').textContent+='\n\nLos cambios sin guardar deben consultarse nuevamente antes de reintentar.';
   };
-  try{groups=await getGruposAnoOperativo();if(!d.isConnected)return;
+  try{[groups,coordDirectory]=await Promise.all([getGruposAnoOperativo(),rtBulkCoordinatorDirectory()]);if(!d.isConnected)return;
     const dests=new Map();
     for(const g of groups){
       if(g.destino)dests.set(K(g.destino),String(g.destino));
