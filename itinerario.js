@@ -15884,8 +15884,10 @@ async function rtRefreshDays(dates,message='',highlights=[]){
 // Vista de confirmaciones de Operaciones por grupo.
 function instalarConsultaCambiosRT(){
   if(document.getElementById('rtConfirmacionesOperaciones'))return;
-  const boton=document.createElement('button');boton.type='button';boton.id='rtConfirmacionesOperaciones';boton.className='btn';boton.textContent='CONFIRMACIONES COORDINADORES';
-  (selectNum.parentElement?.parentElement||selectNum.parentElement).append(boton);
+  const boton=document.createElement('button');boton.type='button';boton.id='rtConfirmacionesOperaciones';boton.className='btn-add';boton.textContent='Confirmaciones coordinadores';
+  const acciones=document.querySelector('.rt-toolbar .rt-actions');
+  if(acciones) acciones.append(boton);
+  else (document.getElementById('rt-bulk-trigger')||document.getElementById('btnToggleEdit')).insertAdjacentElement('afterend',boton);
   boton.onclick=async()=>{
     const gid=selectNum.value;if(!gid){alert('Selecciona un grupo.');return;}
     const d=document.createElement('dialog');d.style.cssText='max-width:720px;width:92%;max-height:85vh;overflow:auto;padding:1rem;border-radius:10px';
