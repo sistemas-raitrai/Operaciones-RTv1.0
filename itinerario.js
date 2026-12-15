@@ -1,3 +1,4 @@
+import { apiPortal, descripcionCambio } from './itinerario-tiempo-real.js?v=2026121501';
 // itinerario.js — Editor de Itinerarios (RT v1.0)
 
 // —————————————————————————————————
@@ -2040,6 +2041,7 @@ onAuthStateChanged(auth, user => {
 });
 
 async function initItinerario() {
+  instalarConsultaCambiosRT();
   // 2.1) Cargo solamente los grupos del año operativo vigente
   const grupos = await getGruposAnoOperativo();
   
@@ -7407,6 +7409,7 @@ async function onSubmitModal(evt) {
 
     const afterObj = {
       ...payloadBase,
+      rtActividadId:crypto.randomUUID(),
 
       revision:
         'pendiente'
@@ -15124,7 +15127,7 @@ async function rtBulkCommit(rows,batchId) {
       patch['itinerario.'+fecha]=arr.map((item,idx)=>{
         if(!item.r)return item.a;
         const before=item.old,motivo=before?.revisionMotivoOriginal||before?.revisionObservacion||before?.rechazoMotivo||'';
-        const after={...item.a,revision:'pendiente',revisionObservacion:motivo,revisionMotivoOriginal:motivo,rechazoMotivo:motivo,revisionUsuario:auth.currentUser?.email||'',revisionTimestamp:new Date()};
+        const after={...item.a,...(item.r.isNew?{rtActividadId:crypto.randomUUID()}:{}),revision:'pendiente',revisionObservacion:motivo,revisionMotivoOriginal:motivo,rechazoMotivo:motivo,revisionUsuario:auth.currentUser?.email||'',revisionTimestamp:new Date()};
         if(rtTimeMinutes(after.horaInicio)===null||rtTimeMinutes(after.horaFin)===null)throw Error('Quedan actividades sin horario.');
         results.push({r:item.r,fecha,idx,before,after});
         return after;
@@ -15876,4 +15879,31 @@ async function rtRefreshDays(dates,message='',highlights=[]){
     }
     if(message)rtToast(message);
   }catch(e){rtToast("Guardado realizado; no se pudo actualizar la vista: "+e.message,true);}
+}
+
+// Vista de confirmaciones de Operaciones por grupo.
+function instalarConsultaCambiosRT(){
+  if(document.getElementById('rtConfirmacionesOperaciones'))return;
+  const boton=document.createElement('button');boton.type='button';boton.id='rtConfirmacionesOperaciones';boton.className='btn';boton.textContent='CONFIRMACIONES COORDINADORES';
+  (selectNum.parentElement?.parentElement||selectNum.parentElement).append(boton);
+  boton.onclick=async()=>{
+    const gid=selectNum.value;if(!gid){alert('Selecciona un grupo.');return;}
+    const d=document.createElement('dialog');d.style.cssText='max-width:720px;width:92%;max-height:85vh;overflow:auto;padding:1rem;border-radius:10px';
+    const titulo=document.createElement('h3');titulo.textContent='Control de cambios del itinerario';
+    const cerrar=document.createElement('button');cerrar.type='button';cerrar.textContent='CERRAR';cerrar.onclick=()=>d.close();
+    const cuerpo=document.createElement('div');cuerpo.textContent='Consultando…';d.append(titulo,cerrar,cuerpo);document.body.append(d);d.addEventListener('close',()=>d.remove(),{once:true});d.showModal();
+    try{
+      const r=await apiPortal(auth,'portalItinerarioEstado',{grupoId:gid});cuerpo.replaceChildren();
+      if(!r.cambios.length)cuerpo.textContent='No hay cambios registrados desde la activación.';
+      for(const c of [...r.cambios].reverse()){
+        const x=document.createElement('section');x.style.cssText='border-bottom:1px solid #ddd;padding:.7rem 0';
+        const h=document.createElement('strong');h.textContent=(c.despues||c.antes).fecha+' · '+(c.despues||c.antes).p.actividad;
+        const desc=document.createElement('div');desc.textContent=descripcionCambio(c);
+        const estado=document.createElement('div');
+        const acks=Object.values(c.confirmaciones||{});
+        estado.textContent=acks.length?'Confirmaciones: '+acks.map(a=>a.nombre+' · '+new Date(a.fecha).toLocaleString('es-CL')).join('; '):'Pendiente de confirmación';
+        estado.style.color=acks.length?'#21834c':'#895d12';x.append(h,desc,estado);cuerpo.append(x);
+      }
+    }catch(e){cuerpo.textContent=e.message;}
+  };
 }
