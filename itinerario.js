@@ -15072,13 +15072,28 @@ function rtResolveBulkService(a, maps) {
   const resolved=pack && (!explicit||K(pack.destino)===explicit)?pack:null;
   return {dest:explicit||K(resolved?.destino),pack:resolved};
 }
-function rtBulkDestinationMatches(g,a,maps,selected) {
-  const resolved=rtResolveBulkService(a,maps),gd=K(g.destino),parts=rtDestParts(g.destino);
-  // A combined program selected as such keeps all activities of that program.
-  if(rtDestParts(selected).length>1)return gd===selected;
-  if(resolved.dest)return resolved.dest===selected;
-  // Only unambiguous single-destination groups can use the legacy name fallback.
-  return parts.length===1&&gd===selected;
+function rtBulkDestinationMatches(g, a, maps, selected) {
+  const destinoGrupo = K(g.destino);
+  const destinoFiltro = K(selected);
+  const destinoActividad = rtResolveBulkService(a, maps).dest;
+
+  if (rtDestParts(selected).length > 1) {
+    return destinoGrupo === destinoFiltro;
+  }
+
+  const esBarilocheMixto =
+    destinoFiltro === 'BARILOCHE' &&
+    destinoGrupo === 'SUR DE CHILE Y BARILOCHE';
+
+  if (esBarilocheMixto && (!destinoActividad || destinoActividad === destinoGrupo)) {
+    return true;
+  }
+
+  if (destinoActividad) {
+    return destinoActividad === destinoFiltro;
+  }
+
+  return destinoGrupo === destinoFiltro;
 }
 function rtServiceKey(a,resolved={},fallback='') {
   const p=resolved.pack, dest=resolved.dest||K(fallback);
