@@ -307,11 +307,30 @@ function valorPaxReal(obligacion) {
     : fmtNum(valor);
 }
 
+function estadoPaxAPagar(fila) {
+  if (fila.fuente !== 'ITINERARIO' || fila.tipoCobro !== 'POR_PAX' || fila.paqueteDisco ||
+      fila.requiereConfiguracion || moneda(fila.monedaObligacion) === 'SIN_DEFINIR') return null;
+
+  if (fila.cobroPax) {
+    const modos = { ACORDADOS: 'Planificados', REALES: 'Reales', MANUAL: 'Manual' };
+    return { confirmado: true, etiqueta: modos[fila.cobroPax.modo], estado: 'Confirmado por Finanzas' };
+  }
+  const planificados = fila.paxAcordados ?? fila.paxReservados;
+  const reales = fila.paxReales;
+  if (reales == null || reales === '') {
+    return { confirmado: false, etiqueta: 'Estimado', estado: 'Pendiente de asistencia' };
+  }
+  if (planificados != null && planificados !== '' && Number(planificados) === Number(reales)) {
+    return { confirmado: true, etiqueta: 'Automático', estado: 'Confirmado automáticamente' };
+  }
+  return { confirmado: false, etiqueta: 'Estimado', estado: 'Pendiente por diferencia' };
+}
+
 function estadoCosto(obligacion) {
   if (obligacion.requiereConfiguracion) return '<span class="cf-state warning">Faltan datos de costo</span>';
-  if (obligacion.cobroPax && !obligacion.paqueteDisco) return '<span class="cf-state payable">Cobro confirmado</span>';
-  if (obligacion.fuente === 'ITINERARIO' && obligacion.tipoCobro === 'POR_PAX' && !obligacion.paqueteDisco) {
-    return '<span class="cf-state warning">Cobro provisorio</span>';
+  const cobro = estadoPaxAPagar(obligacion);
+  if (cobro) {
+    return `<span class="cf-state ${cobro.confirmado ? 'payable' : 'warning'}">${esc(cobro.estado)}</span>`;
   }
   if (obligacion.paxReales === null || obligacion.paxReales === undefined || obligacion.paxReales === '') {
     return '<span class="cf-state warning">Pax por revisar</span>';
@@ -431,8 +450,7 @@ function renderObligaciones() {
         </h3>
 
         <div class="cf-muted">
-          Pax acordados, reales y cobrados
-          se conservan como datos independientes.
+          ${esHotel ? 'Pax acordados, reales y cobrados' : 'Pax planificados, reales y a pagar'}
         </div>
       </div>
 
@@ -2266,14 +2284,12 @@ function renderPlanificacion(items) {
 function celdaPaxCobrados(fila, editable) {
   const cantidad = fila.paxCobrados == null ? '—' : Number(fila.paxCobrados)
     .toLocaleString('es-CL', { maximumFractionDigits: 12 });
-  const modos = { ACORDADOS: 'Acordados', REALES: 'Reales', MANUAL: 'Manual' };
+  const cobro = estadoPaxAPagar(fila);
   const decision = fila.cobroPax;
-  const etiqueta = decision ? modos[decision.modo] : 'Provisorio';
   const aviso = decision?.modo === 'REALES' && fila.paxReales !== decision.cantidad
     ? '<small class="cf-state warning">Asistencia actualizada</small>' : '';
-  return editable && fila.fuente === 'ITINERARIO' && fila.tipoCobro === 'POR_PAX' &&
-    !fila.paqueteDisco && !fila.requiereConfiguracion && moneda(fila.monedaObligacion) !== 'SIN_DEFINIR'
-    ? `<button type="button" class="cf-btn" data-cobro-pax="${esc(fila.id)}">${cantidad} · ${etiqueta}</button>${aviso}`
+  return editable && cobro
+    ? `<button type="button" class="cf-btn" data-cobro-pax="${esc(fila.id)}">${cantidad} · ${esc(cobro.etiqueta)}</button>${aviso}`
     : cantidad;
 }
 
@@ -2283,12 +2299,12 @@ async function editarCobroPax(fila) {
   const acordados = fila.paxAcordados ?? fila.paxReservados;
   const reales = fila.paxReales;
   const tieneReales = reales != null && reales !== '';
-  const dialog = dialogoLiquidacion('Pax cobrados', `
+  const dialog = dialogoLiquidacion('Pax a pagar', `
     <p>${esc(fila.nombreGrupo)} · ${esc(fila.servicioNombre)} · ${fechaTexto(fila.fechaServicio)}</p>
-    <p>Acordados ${fmtNum(acordados)} · Reales ${tieneReales ? fmtNum(reales) : 'Pendiente'}</p>
+    <p>Planificados ${fmtNum(acordados)} · Reales ${tieneReales ? fmtNum(reales) : 'Pendiente'}</p>
     <form data-editor-pax>
       <label>Base de cobro <select name="modo">
-        <option value="ACORDADOS">Acordados</option>
+        <option value="ACORDADOS">Planificados</option>
         <option value="REALES" ${tieneReales ? '' : 'disabled'}>Reales</option>
         <option value="MANUAL">Manual</option>
       </select></label>
@@ -2349,13 +2365,29 @@ async function editarCobroPax(fila) {
   };
 }
 
+function subtotalRevisionPax(items, monedaServicio) {
+  const filas = items.map(fila => ({ fila, cobro: estadoPaxAPagar(fila) })).filter(item => item.cobro);
+  if (!filas.length) return '';
+  const pendientes = filas.filter(item => !item.cobro.confirmado);
+  const confirmado = filas.filter(item => item.cobro.confirmado)
+    .reduce((total, item) => total + num(item.fila.totalObligacion), 0);
+  const estimadoPendiente = pendientes.reduce((total, item) => total + num(item.fila.totalObligacion), 0);
+  return `<div class="cf-service-coverage">
+    <span>Subtotal por pax confirmado <b>${fmtMoney(confirmado, monedaServicio)}</b></span>
+    <span>Monto por revisar <b>${fmtMoney(estimadoPendiente, monedaServicio)}</b> · ${pendientes.length} fila(s)</span>
+    <span>Total por pax <b>${fmtMoney(confirmado + estimadoPendiente, monedaServicio)}</b></span>
+  </div>`;
+}
+
 function tablaCostosAgrupados(rows,esHotel,editarPax=false) {
   const grupos=new Map();
   for(const o of rows){const k=o.servicioId||o.servicioNombre||o.hotelNombre||'Servicio';if(!grupos.has(k))grupos.set(k,[]);grupos.get(k).push(o);}
   return [...grupos.values()].sort((a,b)=>compararNombre(a[0].servicioNombre||a[0].hotelNombre,b[0].servicioNombre||b[0].hotelNombre)).map(items=>{
     items.sort(ordenarCostosGrupo);const nombre=items[0].servicioNombre||items[0].hotelNombre||'Servicio';
     const costo=items.reduce((s,o)=>s+num(o.totalObligacion),0),pendientes=items.filter(o=>o.requiereConfiguracion).length,m=items[0].monedaObligacion;
-    return `<details class="cf-detail-service"${esHotel ? ' open' : ''}><summary><header><h3>${esc(nombre)}</h3><span>${items.length} registro(s) · ${pendientes?'TOTAL PARCIAL':'TOTAL'} ${fmtMoney(costo,m)}</span></header></summary>${cabeceraCoberturaServicio(items)}<div class="cf-table-wrap"><table class="cf-table"><thead><tr><th>${esHotel?'Entrada / salida':'Fecha'}</th><th>N.º negocio</th><th>Grupo</th>${esHotel?'<th class="num">Noches</th>':''}<th class="num">Pax acordados</th><th class="num">Pax reales</th><th class="num">Pax cobrados</th><th>Forma de cobro</th><th class="num">Tarifa</th><th class="num">Costo</th><th>Estado</th></tr></thead><tbody>${items.map(o=>`<tr><td class="cf-date">${fechaTexto(o.fechaServicio||o.checkIn)}${esHotel?' → '+fechaTexto(o.checkOut):''}</td><td>${esc(o.numeroNegocio||'')}</td><td>${esc(o.nombreGrupo||'')}</td>${esHotel?`<td class="num">${fmtNum(o.noches)}</td>`:''}<td class="num">${fmtNum(o.paxAcordados??o.paxReservados)}</td><td class="num">${valorPaxReal(o)}</td><td class="num">${celdaPaxCobrados(o,editarPax)}</td><td>${esc(norm(o.tipoCobro).replaceAll('_',' '))}</td><td class="num">${o.requiereConfiguracion?'PENDIENTE':fmtMoney(o.tarifaBase,m)}</td><td class="num">${o.paqueteDisco?'Incluido en paquete':o.paqueteDiscoPendiente?fmtMoney(o.totalObligacion,m)+' · Paquete pendiente':o.requiereConfiguracion?'PENDIENTE':fmtMoney(o.totalObligacion,m)}</td><td>${estadoCosto(o)}</td></tr>`).join('')}</tbody><tfoot><tr><th colspan="${esHotel?9:8}">TOTAL DEL SERVICIO${pendientes?' · PARCIAL':''}</th><th class="num">${fmtMoney(costo,m)}</th><th>${pendientes?pendientes+' pendiente(s)':''}</th></tr></tfoot></table></div></details>`;
+    const hayPaxPendiente = items.some(o => estadoPaxAPagar(o)?.confirmado === false);
+    const etiquetaTotal = pendientes ? 'TOTAL PARCIAL' : hayPaxPendiente ? 'TOTAL ESTIMADO' : 'TOTAL';
+    return `<details class="cf-detail-service"${esHotel ? ' open' : ''}><summary><header><h3>${esc(nombre)}</h3><span>${items.length} registro(s) · ${etiquetaTotal} ${fmtMoney(costo,m)}</span></header></summary>${cabeceraCoberturaServicio(items)}${esHotel ? '' : subtotalRevisionPax(items,m)}<div class="cf-table-wrap"><table class="cf-table"><thead><tr><th>${esHotel?'Entrada / salida':'Fecha'}</th><th>N.º negocio</th><th>Grupo</th>${esHotel?'<th class="num">Noches</th>':''}<th class="num">${esHotel ? 'Pax acordados' : 'Pax planificados'}</th><th class="num">Pax reales</th><th class="num">${esHotel ? 'Pax cobrados' : 'Pax a pagar'}</th><th>Forma de cobro</th><th class="num">Tarifa</th><th class="num">Costo</th><th>Estado</th></tr></thead><tbody>${items.map(o=>`<tr><td class="cf-date">${fechaTexto(o.fechaServicio||o.checkIn)}${esHotel?' → '+fechaTexto(o.checkOut):''}</td><td>${esc(o.numeroNegocio||'')}</td><td>${esc(o.nombreGrupo||'')}</td>${esHotel?`<td class="num">${fmtNum(o.noches)}</td>`:''}<td class="num">${fmtNum(o.paxAcordados??o.paxReservados)}</td><td class="num">${valorPaxReal(o)}</td><td class="num">${celdaPaxCobrados(o,editarPax)}</td><td>${esc(norm(o.tipoCobro).replaceAll('_',' '))}</td><td class="num">${o.requiereConfiguracion?'PENDIENTE':fmtMoney(o.tarifaBase,m)}</td><td class="num">${o.paqueteDisco?'Incluido en paquete':o.paqueteDiscoPendiente?fmtMoney(o.totalObligacion,m)+' · Paquete pendiente':o.requiereConfiguracion?'PENDIENTE':fmtMoney(o.totalObligacion,m)}</td><td>${estadoCosto(o)}</td></tr>`).join('')}</tbody><tfoot><tr><th colspan="${esHotel?9:8}">${etiquetaTotal} DEL SERVICIO</th><th class="num">${fmtMoney(costo,m)}</th><th>${pendientes?pendientes+' pendiente(s)':''}</th></tr></tfoot></table></div></details>`;
   }).join('');
 }
 
@@ -2364,11 +2396,11 @@ function filasCostosExcel(lista) {
     'Año':o.anoViaje, Destino:destinoVista(o.destinoFinanciero),'Destino original':o.destinoFinanciero, Tipo:o.tipo, Proveedor:o.proveedorNombre,
     Servicio:o.servicioNombre||o.hotelNombre||'', 'N.º negocio':String(o.numeroNegocio||''),
     Grupo:o.nombreGrupo||'', Fecha:fechaOrdenCosto(o), Salida:o.checkOut||'', Noches:o.noches??null,
-    Moneda:moneda(o.monedaObligacion), 'Pax acordados':o.paxAcordados??o.paxReservados??null,
-    'Pax reales':o.paxReales??null,'Pax cobrados':o.paxCobrados??o.personasCobradas??null,
+    Moneda:moneda(o.monedaObligacion), 'Pax planificados / reservados':o.paxAcordados??o.paxReservados??null,
+    'Pax reales':o.paxReales??null,'Pax a pagar':o.paxCobrados??o.personasCobradas??null,
     'Forma de cobro':o.tipoCobro||'', 'Valor unitario':o.tarifaBase??null,
     'Unidades cobrables':o.unidadesCobrables??null,Adicionales:o.adicionales??null,Descuentos:o.descuentos??null,
-    'Costo conocido':o.totalObligacion??null, Estado:o.requiereConfiguracion?'PENDIENTE':o.estadoFinanciero||o.estadoRealizacion||'',
+    'Costo conocido':o.totalObligacion??null, Estado:o.requiereConfiguracion?'PENDIENTE':estadoPaxAPagar(o)?.estado||o.estadoFinanciero||o.estadoRealizacion||'',
     'Datos pendientes':(o.pendientesConfiguracion||[]).join(', '),'Resumen ID':o.resumenId,'Registro ID':o.id
   }));
 }
@@ -2589,7 +2621,7 @@ function cabeceraCoberturaServicio(items) {
   const c=grupos.find(c=>c.servicioId===servicio.servicioId&&c.resumenId===servicio.resumenId);
   if(!c)return '<div class="cf-service-coverage">Cobertura no aplicable al tipo de cobro o pendiente de registrar.</div>';
   const u=textoUnidadCobertura(c.unidad);
-  return `<div class="cf-service-coverage"><span><b>${fmtNum(c.total)}</b> ${u} cobrados</span><span><b>${fmtNum(c.cubiertos)}</b> cubiertos</span><span><b>${fmtNum(c.pendientes)}</b> ${c.estado==='POR_CONFIRMAR'?'sin cobertura confirmada':'pendientes de pago'}</span>${c.exceso?`<span class="cf-state attention">Exceso: ${fmtNum(c.exceso)} · revisar</span>`:''}${c.coberturaPendiente?`<span class="cf-state warning">${c.coberturaPendiente} pago(s) sin cobertura confirmada</span>`:''}</div>`;
+  return `<div class="cf-service-coverage"><span><b>${fmtNum(c.total)}</b> ${u} a pagar</span><span><b>${fmtNum(c.cubiertos)}</b> ${u} pagados</span><span><b>${fmtNum(c.pendientes)}</b> ${c.estado==='POR_CONFIRMAR'?'sin cobertura confirmada':'pendientes de pago'}</span>${c.exceso?`<span class="cf-state attention">Exceso: ${fmtNum(c.exceso)} · revisar</span>`:''}${c.coberturaPendiente?`<span class="cf-state warning">${c.coberturaPendiente} pago(s) sin cobertura confirmada</span>`:''}</div>`;
 }
 
 function resumirCoberturaServicios(costos, pagos) {
