@@ -2196,7 +2196,26 @@
 
     
   </style>
-</head>
+<style>
+.abono-masivo-dialog{width:min(1040px,95vw);max-height:90vh;border:0;border-radius:14px;padding:0;color:#17203a;background:#fff;box-shadow:0 20px 70px #0004}
+.abono-masivo-dialog::backdrop{background:#17203a80}
+.abono-masivo-cuerpo{padding:20px;display:grid;gap:14px}
+.abono-masivo-cab,.abono-masivo-tools{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.abono-masivo-cab h2{margin:0;font-size:20px}
+.abono-masivo-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:end}
+.abono-masivo-grid label{display:grid;gap:4px;font-size:13px;font-weight:600}
+.mc-ancho{grid-column:1/-1}
+.abono-masivo-dialog input:not([type=checkbox]),.abono-masivo-dialog select{width:100%;min-width:0;padding:8px;border:1px solid #d4d9e3;background:#fff;border-radius:7px;color:#17203a;font:inherit}
+.abono-masivo-tools>input{max-width:320px}
+.mc-tabla{overflow:auto;max-height:38vh;border:1px solid #d4d9e3;border-radius:8px}
+.mc-tabla table{border-collapse:collapse;width:100%;min-width:690px}
+.mc-tabla th,.mc-tabla td{padding:8px;text-align:left;border-bottom:1px solid #e4e7ec;font-size:13px}
+.mc-tabla th{position:sticky;top:0;background:#edf1f7;z-index:1}
+.mc-tabla td:first-child{width:32%}.mc-tabla td:last-child{width:16%}
+.mc-ok{color:#11653c}.mc-warn,#mcEstado{color:#9b4e08}
+html.abonos-mobile #btnAbonoMasivoCoordinadores{display:none}
+@media(max-width:650px){.abono-masivo-grid{grid-template-columns:1fr}.mc-ancho{grid-column:auto}}
+</style></head>
 
 <body>
   <div id="encabezado"></div>
@@ -2228,6 +2247,7 @@
           Agregar abono
         </button>
       
+        <button id="btnAbonoMasivoCoordinadores" class="btn primary" type="button">Abono masivo a coordinadores</button>
         <button
           id="btnExportarExcel"
           class="btn excel"
@@ -2357,7 +2377,7 @@
             Hoteles
           </option>
 
-          <option value="caja_coordinador">Fondos para gastos del viaje</option>
+          <option value="caja_coordinador">Abonos a coordinadores (incluye fondos)</option>
           <option value="otro">
             Otros
           </option>
@@ -4266,7 +4286,7 @@
 
       await import('./firebase-init.js');
       await import('./script.js');
-      await import('./abonos.js?v=caja-coordinador-2');
+      await import('./abonos.js?v=abonos-coordinadores-masivos-1');
 
       console.log('✅ abonos.js cargado');
     })();
