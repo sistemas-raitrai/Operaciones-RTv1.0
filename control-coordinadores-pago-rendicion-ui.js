@@ -1,3 +1,4 @@
+import {abrirCierreEquipamiento} from './control-coordinadores-equipamiento-cierre-ui.js?v=20261229-cierre-equipo';
 const clp = new Intl.NumberFormat('es-CL',{style:'currency',currency:'CLP'});
 const usd = new Intl.NumberFormat('es-CL',{minimumFractionDigits:2,maximumFractionDigits:2});
 const normalizar = texto => String(texto || '').normalize('NFD')
@@ -93,7 +94,7 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
     const ids = {grupoId:viaje.value,coordinadorId:c.id};
     if (!ids.grupoId) return;
     try {
-      const {aprobado,beneficiario,actualizado,base,huella,material,rendicionId} = await api('rendicionPagoConsultar',ids);
+      const {aprobado,beneficiario,actualizado,base,rendicionId,cierreEquipamiento} = await api('rendicionPagoConsultar',ids);
       if (turno !== secuencia || !dlg.open) return;
       const datos = {...ids,aprobadoEn:aprobado.aprobadoEn};
       seccion=bloque('Acta de rendición');
@@ -140,8 +141,15 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
           fila.append(link);
         }
       }
+      function detalleAjustesRegistrados(p){
+        if(!p?.ajustesManuales?.length&&!p?.cargosEquipamiento?.length)return;
+        seccion=bloque('Ajustes registrados en el pago');
+        for(const x of p.cargosEquipamiento||[])linea('Equipamiento · '+x.articulo+' · '+x.cantidad+' × '+clp.format(x.precio)+' · '+x.observacion);
+        for(const x of p.ajustesManuales||[])linea((x.tipo==='adicional'?'Adicional líquido':'Descuento')+' · '+clp.format(x.monto)+' · '+x.motivo);
+      }
       if (aprobado.pago) {
         linea('Pago registrado · '+clp.format(aprobado.pago.monto)+' · '+aprobado.pago.referencia);
+        detalleAjustesRegistrados(aprobado.pago);
         return;
       }
       async function exportar(payload) {
@@ -163,8 +171,9 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
         return;
       }
       if (aprobado.lotePagoId) {
-        seccion=bloque('Resultado del banco');
         const x = aprobado.pagoExportado;
+        detalleAjustesRegistrados(x);
+        seccion=bloque('Resultado del banco');
         linea('Total incluido en lote: '+clp.format(x.neto));
         linea('Lote: '+aprobado.lotePagoId);
         boton('Descargar XLS del lote',()=>exportar({}));
@@ -212,105 +221,41 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
         aviso.textContent='Datos bancarios guardados en la ficha del coordinador.';
       });
       guardar.disabled=true;
-      const anexo=bloque('Equipamiento y Anexo 1');
+      const anexo=bloque('Equipamiento del coordinador');
       seccion=anexo;
-      linea('Descuento de equipamiento: '+clp.format(base.equipo));
-      if (base.equipoPendiente && abrirEquipamiento) {
-        linea('El pago queda en espera mientras haya equipamiento por resolver. Revisa el Anexo 1 o decide el cargo en el detalle.');
-        if(aprobado.esperaEquipamiento)linea('En espera de devolución · '+aprobado.esperaEquipamiento.fecha.slice(0,10));
-        else boton('Dejar en espera de devolución',async()=>{
-          await api('rendicionPagoEsperarEquipo',datos);
-          await cargar();
-          void actualizar?.();
-        });
-        boton('Abrir equipamiento del coordinador',async()=>{dlg.close();abrirEquipamiento();});
+      const estadoEquipo=cierreEquipamiento?.estado;
+      linea(estadoEquipo==='todo'?'Devolución completa confirmada':estadoEquipo==='continua'?'Equipamiento en continuidad':estadoEquipo==='faltantes'?'Revisión con excepciones':'Pendiente de confirmar devolución o continuidad');
+      if(base.equipoPendiente)linea('Confirma el cierre general para continuar. No necesitas revisar una firma por cada viaje.');
+      for(const item of cierreEquipamiento?.filas||[]){
+        if(item.estado==='devuelto'||item.estado==='condonado')continue;
+        const resolucion=item.bloqueada?item.situacionPago:item.grupoCargo===ids.grupoId?'Descontar en este pago':item.grupoCargo?'Asignado a otro pago':'Pendiente · sin descuento';
+        linea(item.articulo+' · '+item.cantidad+' · '+clp.format(item.precio)+' por unidad · '+resolucion);
       }
-      const inicio = viajesContinuidad.find(g=>g.id === ids.grupoId)?.inicio;
-      const siguientes = inicio ? viajesContinuidad.filter(g=>g.id!==ids.grupoId && g.inicio>inicio) : [];
-      if (siguientes.length) {
-        const porFolio = new Map();
-        for (const item of material) {
-          if (!item.pendiente || !item.disponible || item.transferido || item.cargo ||
-              item.faltante || item.rechazado || item.observado) continue;
-          if (!porFolio.has(item.folio)) porFolio.set(item.folio,[]);
-          porFolio.get(item.folio).push(item);
-        }
-        for (const [folio,items] of porFolio) {
-          const bloque = document.createElement('details');
-          const titulo = document.createElement('summary');
-          titulo.textContent = 'Continúa en otro viaje · folio '+folio;
-          const destino = document.createElement('select');
-          destino.setAttribute('aria-label','Viaje siguiente');
-          destino.append(new Option('Selecciona viaje siguiente',''),
-            ...siguientes.map(g=>new Option(g.nombre,g.id)));
-          bloque.append(titulo,destino);
-          const checks = items.map(item=>{
-            const etiqueta = document.createElement('label');
-            const check = document.createElement('input');
-            check.type = 'checkbox';
-            etiqueta.append(check,' '+item.articulo+' · '+item.disponible);
-            const fila = document.createElement('p');
-            fila.append(etiqueta);
-            bloque.append(fila);
-            return {check,indice:item.indice};
-          });
-          const marcarTodos = document.createElement('button');
-          marcarTodos.type = 'button';
-          marcarTodos.className = 'btn';
-          marcarTodos.textContent = 'Seleccionar todo el saldo disponible';
-          marcarTodos.onclick = ()=>{ for (const item of checks) item.check.checked = true; };
-          bloque.append(marcarTodos);
-          bloque.append(boton('Confirmar continuidad',async()=>{
-            const lineas = checks.filter(x=>x.check.checked).map(x=>x.indice);
-            if (!destino.value || !lineas.length) throw new Error('Selecciona un viaje y los artículos que continúan.');
-            await api('rendicionContinuidad',{...ids,huella,folio,destino:destino.value,lineas});
-            await cargar();
-            void actualizar?.();
-          }));
-          seccion.append(bloque);
-        }
+      linea('Descuento de equipamiento en este pago: '+clp.format(base.equipo));
+      if(base.historicoParcial)linea('Pago parcialmente confirmado: se conservan las cifras del registro anterior.');
+      if(!base.historicoParcial)boton('Revisar devolución / editar implementos',()=>{if((datosModificados()||JSON.stringify(valoresAjustes())!==JSON.stringify(ajustesGuardados))&&!confirm('Al guardar el equipamiento se recargará la configuración del pago. Los cambios manuales sin guardar se perderán. ¿Continuar?'))return;return abrirCierreEquipamiento({api,modal,coordinadorId:c.id,nombre:c.nombre,grupoId:ids.grupoId,onSaved:async()=>{await cargar();void actualizar?.();}});});
+      if(abrirEquipamiento)boton('Ver anexos y movimientos de Bodega',async()=>{dlg.close();abrirEquipamiento();});
+      seccion=bloque('Ajustes manuales del pago');
+      linea('No modifican los gastos ni la boleta archivada. Registra motivo y monto en CLP; si corresponde cambiar honorarios brutos, corrige la boleta antes de pagar.');
+      const ajustesGuardados=aprobado.pagoPreparado?.ajustesManuales||aprobado.pagoExportado?.ajustesManuales||[];
+      const ajustes=[];
+      const listaAjustes=document.createElement('div');seccion.append(listaAjustes);
+      const bloqueoParcial=Object.keys(aprobado.transferenciasPago||{}).length>0;
+      function agregarAjuste(x={}){
+        const row=document.createElement('p');
+        const tipo=document.createElement('select');tipo.setAttribute('aria-label','Tipo de ajuste');tipo.append(new Option('Adicional líquido','adicional'),new Option('Descuento','descuento'));tipo.value=x.tipo||'adicional';
+        const monto=document.createElement('input');monto.type='number';monto.min='1';monto.max='100000000';monto.step='1';monto.placeholder='Monto CLP';monto.setAttribute('aria-label','Monto CLP');monto.value=x.monto??'';
+        const motivo=document.createElement('input');motivo.placeholder='Motivo obligatorio';motivo.setAttribute('aria-label','Motivo');motivo.maxLength=2000;motivo.value=x.motivo||'';
+        const quitar=document.createElement('button');quitar.type='button';quitar.className='btn';quitar.textContent='Quitar';
+        const item={tipo,monto,motivo};ajustes.push(item);row.append(tipo,monto,motivo,quitar);listaAjustes.append(row);
+        quitar.onclick=()=>{ajustes.splice(ajustes.indexOf(item),1);row.remove();previsualizar();};
+        for(const n of [tipo,monto,motivo])n.addEventListener('input',previsualizar);
+        if(bloqueoParcial)for(const n of [tipo,monto,motivo,quitar])n.disabled=true;
       }
-      if (material.length) {
-        const detalleEquipo = document.createElement('details');
-        const tituloEquipo = document.createElement('summary');
-        tituloEquipo.textContent = 'Ver artículos y decisiones de cargo';
-        detalleEquipo.append(tituloEquipo);
-        anexo.append(detalleEquipo);
-        seccion = detalleEquipo;
-      }
-      for (const item of material) {
-        linea(item.articulo+' · '+item.devuelto+' de '+item.unidades+' devueltos · '+
-          item.transferido+' en continuidad · cargo '+clp.format(item.cargo));
-        if (!item.revision || !(item.maxCargo > 0 || item.porClasificar > 0)) continue;
-        const resolver = async cobrar=>{
-          const confirmarFaltante = item.porClasificar > 0;
-          if (confirmarFaltante && !confirm('¿Confirmas que las '+item.porClasificar+' unidades pendientes no se devolvieron?')) return;
-          const limite = item.maxCargo + (confirmarFaltante ? item.porClasificar*item.valorUnitario : 0);
-          const monto = cobrar ? prompt('Cargo máximo: '+clp.format(limite),String(item.cargo || limite)) : 0;
-          if (monto === null) return;
-          const motivo = prompt('Motivo de la decisión',item.motivo || '')?.trim();
-          if (!motivo) return;
-          await api('rendicionCargoResolver',{...ids,huella,folio:item.folio,indice:item.indice,
-            cobrar,monto,motivo,confirmarFaltante});
-          await cargar();
-        };
-        boton('Cobrar · '+item.articulo,()=>resolver(true));
-        boton('Omitir · '+item.articulo,()=>resolver(false));
-        if(siguientes.length){
-          const destino=document.createElement('select');
-          destino.setAttribute('aria-label','Viaje para postergar cargo de '+item.articulo);
-          destino.append(new Option('Selecciona otro viaje',''),...siguientes.map(g=>new Option(g.nombre,g.id)));
-          seccion.append(destino);
-          boton('Postergar cargo · '+item.articulo,async()=>{
-            if(!destino.value)throw new Error('Selecciona el viaje que recibirá el cargo pendiente.');
-            const motivo=prompt('Motivo de la postergación')?.trim();
-            if(!motivo)return;
-            await api('rendicionCargoResolver',{...ids,huella,folio:item.folio,indice:item.indice,
-              cobrar:false,monto:0,motivo,confirmarFaltante:false,decision:'postergar',destino:destino.value});
-            await cargar();void actualizar?.();
-          });
-        }
-      }
+      for(const x of ajustesGuardados)agregarAjuste(x);
+      const agregarBoton=boton('Agregar ajuste manual',async()=>{if(ajustes.length>=30)throw new Error('Máximo 30 ajustes.');agregarAjuste();previsualizar();});
+      agregarBoton.disabled=bloqueoParcial;
+      const valoresAjustes=()=>ajustes.map(x=>({tipo:x.tipo.value,monto:Number(x.monto.value),motivo:x.motivo.value.trim()}));
       seccion=bloque('Preparar transferencias');
       const guardado=aprobado.pagoPreparado||{};
       const pendienteUSD=Math.round((base.saldos.USD-base.devoluciones.USD)*100)/100;
@@ -326,7 +271,7 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
       let netoPrevisto, recibido;
       const payload=()=>({netoPrevisto,recibidoUSD:recibido,recibidoCLP:base.devoluciones.CLP,
         tipoCambioUSD:tipoCambioUSD?.value||'',autorizarUSD:!!Number(tipoCambioUSD?.value),
-        codigoBanco:codigo.value});
+        codigoBanco:codigo.value,cierreEquipoVersion:base.cierreEquipoVersion,ajustesManuales:valoresAjustes()});
       const postergar=boton('Guardar en pendientes de exportar',async()=>{
         await api('rendicionPagoPostergar',{...datos,...payload()});
         await cargar();void actualizar?.();
@@ -348,18 +293,23 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
         const ajuste=saldoUSD&&autorizado?Math.sign(saldoUSD)*Math.round(Math.abs(saldoUSD)*tc):0;
         const saldoCLP=base.saldos.CLP-base.devoluciones.CLP;
         const extra=Math.max(0,-saldoCLP)+Math.max(0,-ajuste);
-        const descuento=Math.max(0,saldoCLP)+base.equipo+Math.max(0,ajuste);
+        const manuales=valoresAjustes();
+        const ajustesValidos=manuales.every(x=>Number.isSafeInteger(x.monto)&&x.monto>0&&x.monto<=100000000&&x.motivo);
+        const adicionales=manuales.filter(x=>x.tipo==='adicional').reduce((n,x)=>n+x.monto,0);
+        const descuentosManuales=manuales.filter(x=>x.tipo==='descuento').reduce((n,x)=>n+x.monto,0);
+        const descuento=Math.max(0,saldoCLP)+base.equipo+Math.max(0,ajuste)+descuentosManuales;
         const reembolso=Math.max(0,extra-descuento);
-        const saldoHonorarios=aprobado.liquido-Math.max(0,descuento-extra)-(base.anticiposHonorarios||0);
+        const saldoHonorarios=aprobado.liquido+adicionales-Math.max(0,descuento-extra)-(base.anticiposHonorarios||0);
         const honorarios=Math.max(0,saldoHonorarios);
         netoPrevisto=honorarios+reembolso;
         if(saldo)saldo.textContent='Saldo USD: '+usd.format(saldoUSD)+(saldoUSD&&autorizado?' · Ajuste CLP: '+clp.format(ajuste):'');
         const sucio=datosModificados();
-        total.textContent=sucio?'Guarda los cambios de la ficha para continuar.':!valido||!autorizado?'Total pendiente de revisión':
+        total.textContent=sucio?'Guarda los cambios de la ficha para continuar.':!valido||!autorizado||!ajustesValidos?'Total pendiente de revisión':
           (base.anticiposHonorarios?'Anticipos ya pagados: '+clp.format(base.anticiposHonorarios)+' · ':'')+
+          (adicionales||descuentosManuales?'Adicionales: '+clp.format(adicionales)+' · Descuentos manuales: '+clp.format(descuentosManuales)+' · ':'')+
           'Honorarios: '+clp.format(honorarios)+' · Reembolso: '+clp.format(reembolso)+' · Total: '+clp.format(netoPrevisto)+
           (saldoHonorarios<0?' · Saldo por regularizar: '+clp.format(-saldoHonorarios):'');
-        const bloqueado=sucio||!valido||!autorizado||base.equipoPendiente||!urlActa;
+        const bloqueado=sucio||!valido||!autorizado||!ajustesValidos||base.equipoPendiente||!urlActa||(!base.historicoParcial&&base.equipo>0&&saldoHonorarios<0);
         guardar.disabled=!sucio;
         postergar.disabled=descargar.disabled=bloqueado||netoPrevisto===0;
         botonCero.hidden=referencia.closest('p').hidden=bloqueado||netoPrevisto!==0;
