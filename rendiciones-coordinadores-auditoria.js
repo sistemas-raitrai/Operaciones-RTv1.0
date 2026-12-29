@@ -289,7 +289,7 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
         if (!pagado && !excluido) {
           const editor = nodo('div','','ren-edicion');
           const importe = campo('Monto '+g.moneda,g.aprobado ? g.monto : g.declarado);
-          const factor = campo('CLP por '+g.moneda,g.tipoCambio);
+          const factor = campo(g.moneda==='USD'?'CLP por USD (vacío: rendir en USD)':'CLP por '+g.moneda,g.tipoCambio);
           const categoria = nodo('select');
           categoria.setAttribute('aria-label','Categoría del gasto');
           categoria.append(...[...new Set([...(categorias || []),g.categoria])].filter(Boolean)
@@ -299,7 +299,9 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
           const eq = nodo('span');
           const calcular = () => {
             const tasa = g.moneda==='CLP'?1:Number(factor.input.value);
-            eq.textContent = tasa>0 ? clp(Math.round(Number(importe.input.value)*tasa)) : 'Tipo de cambio pendiente';
+            eq.textContent = tasa>0 ? clp(Math.round(Number(importe.input.value)*tasa)) +
+              (g.moneda==='USD' ? ' · Se rendirá en CLP' : '') :
+              (g.moneda==='USD' ? 'Se rendirá en USD' : 'Tipo de cambio pendiente');
           };
           importe.input.oninput = factor.input.oninput = calcular;
           calcular();
@@ -501,11 +503,16 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
       const gastosAprobados = ficha.gastos.filter(gasto => gasto.aprobado);
 
       function saldo(moneda) {
-        const suma = items => items.reduce((total, item) => {
-          if (moneda === 'USD') {
-            return total + (item.moneda === 'USD' ? item.monto : 0);
-          }
-          return total + (item.moneda === 'USD' ? 0 : (item.equivalenteCLP ?? 0));
+        if ((pagado || aprobacionVigente || Object.keys(aprobado?.transferenciasPago || {}).length) &&
+            Number.isFinite(aprobado?.saldos?.[moneda])) return aprobado.saldos[moneda];
+
+        const suma = (items, sonGastos = false) => items.reduce((total, item) => {
+          const convertido = sonGastos && item.moneda === 'USD' &&
+            Number.isFinite(item.tipoCambio) && item.tipoCambio > 0 &&
+            Number.isSafeInteger(item.equivalenteCLP) && item.equivalenteCLP >= 0;
+          const esUSD = item.moneda === 'USD' && !convertido;
+          return total + (moneda === 'USD' ? (esUSD ? item.monto : 0) :
+            (esUSD ? 0 : (item.equivalenteCLP ?? 0)));
         }, 0);
 
         const devolucion = docs[moneda];
@@ -516,7 +523,8 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
           ? ficha.descuentos.reduce((total, ajuste) => total + ajuste.monto, 0)
           : 0;
 
-        return suma(ficha.abonos) - suma(gastosAprobados) - devuelto + ajustes;
+        const resultado = suma(ficha.abonos) - suma(gastosAprobados, true) - devuelto + ajustes;
+        return moneda === 'USD' ? Math.round(resultado * 100) / 100 : resultado;
       }
 
       const saldoCLP = saldo('CLP');
