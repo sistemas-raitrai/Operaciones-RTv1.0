@@ -7,21 +7,32 @@ function el(tag,attrs={},...kids){
 }
 const pesos=n=>Number(n||0).toLocaleString('es-CL',{style:'currency',currency:'CLP'});
 const btn=(text,fn)=>el('button',{type:'button',class:'btn',text,onclick:fn});
+// Los estilos globales de los modales asignan width:100% a los inputs.
+ // Encapsular cada control de selección y evitar que su ancho desplace la etiqueta.
+function opcionMarcable(n,label){
+ n.style.cssText='appearance:auto!important;display:inline-block!important;width:18px!important;min-width:18px!important;max-width:18px!important;height:18px!important;min-height:18px!important;max-height:18px!important;padding:0!important;margin:0!important;flex:none!important;justify-self:start!important;align-self:center!important;box-shadow:none!important;cursor:pointer;';
+ const texto=el('span',{text:label,style:'display:block!important;min-width:0!important;width:auto!important;max-width:none!important;white-space:normal!important;text-align:left!important;line-height:1.45!important;'});
+ return el('label',{style:'display:grid!important;grid-template-columns:18px minmax(0,1fr)!important;justify-content:start!important;justify-items:start!important;align-items:center!important;gap:10px!important;min-width:0!important;width:100%!important;max-width:100%!important;margin:0!important;padding:10px 2px!important;box-sizing:border-box!important;cursor:pointer;'},n,texto);
+}
+function campo(label,n){
+ n.style.cssText='width:100%!important;max-width:100%!important;min-width:0!important;box-sizing:border-box!important;margin:0!important;';
+ return el('label',{style:'display:flex!important;flex-direction:column!important;align-items:stretch!important;gap:5px!important;width:100%!important;max-width:100%!important;margin:8px 0!important;box-sizing:border-box!important;'},el('span',{text:label,style:'font-weight:600;display:block;white-space:normal;'}),n);
+}
 function input(label,value,type='text'){
  const n=el('input',{type,value:value??''});
  if(type==='number'){n.min='0';n.step='1';}
- return {n,wrap:el('label',{class:'pago-campo'},label,n)};
+ return {n,wrap:campo(label,n)};
 }
 function select(label,opts,value){
  const n=el('select');for(const [k,v]of opts)n.add(new Option(v,k));n.value=value;
- return {n,wrap:el('label',{class:'pago-campo'},label,n)};
+ return {n,wrap:campo(label,n)};
 }
 async function archivo(file){
  if(file.size>5*1024*1024||!['image/jpeg','image/png','application/pdf'].includes(file.type))throw new Error('Adjunta JPG, PNG o PDF de hasta 5 MB.');
  const data=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(new Error('No se pudo leer el respaldo.'));r.readAsDataURL(file);});
  return {nombre:file.name,mime:file.type,base64:data};
 }
-// El mismo paso se usa dentro del pago y en el modal de documentos.
+// Formulario único: modal de documentos o edición voluntaria desde el pago.
 export async function montarCierreEquipamiento({api,body,estadoMsg,coordinadorId,nombre,grupoId='',onSaved,isOpen=()=>true}){
  const ids={coordinadorId,alcance:'coordinador'};
  const msg=t=>{estadoMsg.textContent=t;};
@@ -31,27 +42,28 @@ export async function montarCierreEquipamiento({api,body,estadoMsg,coordinadorId
   if(!isOpen())return;
   msg('');
   if(cierre.version&&!cierre.vigente)body.append(el('p',{class:'notice warn',text:'Cambió el equipamiento entregado. Confirma nuevamente la devolución.'}));
-  const pregunta=el('fieldset');
+  const pregunta=el('fieldset',{style:'display:block!important;width:100%!important;max-width:100%!important;min-width:0!important;box-sizing:border-box!important;padding:8px 12px!important;margin:0 0 12px!important;border:1px solid #d8e0e8;border-radius:8px;'});
   pregunta.append(el('legend',{text:'¿Devolvió todo el equipamiento?',style:'font-weight:700;font-size:1.1em'}));
   const opciones=[['todo','Sí, devolvió todo'],['faltantes','No, faltan implementos'],['continua','Mantiene equipamiento para otro viaje']];
   const name='custodia-'+crypto.randomUUID();
   const radios=opciones.map(([value,label])=>{
    const r=el('input',{type:'radio',name,value,checked:cierre.vigente&&cierre.estado===value});
-   pregunta.append(el('label',{style:'display:flex;align-items:center;gap:8px;padding:10px 0'},r,label));
+   pregunta.append(opcionMarcable(r,label));
    return r;
   });
   const estado=()=>radios.find(r=>r.checked)?.value||'';
   body.append(pregunta);
   const resumen=el('p',{class:'notice'});
   const obs=el('textarea',{value:cierre.observacion||'',maxLength:2000,placeholder:'Observaciones generales (opcional)'});
-  const observaciones=el('details',{},el('summary',{text:'Observaciones generales (opcional)'}),obs);
+  obs.style.cssText='display:block;width:100%!important;box-sizing:border-box;min-height:64px;';
+  const observaciones=el('details',{style:'margin:12px 0'},el('summary',{text:'Observaciones generales (opcional)'}),obs);
   const excepciones=el('div');
   let confirmar=null,confirmacion=null;
   if(cierre.historico.length){
    const historico=el('details',{},el('summary',{text:'Cargos anteriores de equipamiento (no se vuelven a aplicar)'}));
    for(const x of cierre.historico)historico.append(el('p',{text:x.grupo+' · '+pesos(x.monto)+' · '+x.estado}));
    excepciones.append(historico);
-   if(!cierre.version){confirmar=el('input',{type:'checkbox'});confirmacion=el('label',{},confirmar,' Confirmo que revisé los cargos históricos y no registraré cargos repetidos.');excepciones.append(confirmacion);}
+   if(!cierre.version){confirmar=el('input',{type:'checkbox'});confirmacion=el('div',{},opcionMarcable(confirmar,'Confirmo que revisé los cargos históricos y no registraré cargos repetidos.'));excepciones.append(confirmacion);}
   }
   const list=el('div'),listaOpciones=el('datalist',{id:'equipo-'+crypto.randomUUID()});
   const precios=new Map();
@@ -90,7 +102,7 @@ export async function montarCierreEquipamiento({api,body,estadoMsg,coordinadorId
    if(!grupoId&&!x?.grupoCargo)decision.n.querySelector('option[value="descontar"]').disabled=true;
    const bloquear=readonly||(!cierre.puedeCargos&&['descontar','condonado'].includes(x?.estado));
    if(bloquear)for(const n of [a.n,cant.n,precio.n,decision.n,comentario,adj])n.disabled=true;
-   const detalle=el('div',{},cant.wrap,precio.wrap,decision.wrap,el('label',{},'Observación / motivo',comentario),el('label',{},'Foto o PDF (opcional)',adj));
+   const detalle=el('div',{},cant.wrap,precio.wrap,decision.wrap,campo('Observación / motivo',comentario),campo('Foto o PDF (opcional)',adj));
    box.append(a.wrap,detalle);
    function visArticulo(){detalle.hidden=!a.n.value.trim();}
    let ultimo=norm(a.n.value),precioManual=old;
