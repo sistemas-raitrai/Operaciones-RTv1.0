@@ -1,9 +1,9 @@
-import { abrirPagoRendicion } from './control-coordinadores-pago-rendicion-ui.js?v=20261204-estados-pago';
+import { abrirPagoRendicion } from './control-coordinadores-pago-rendicion-ui.js?v=20261229-cierre-equipo';
 import {instalarEdicion} from './control-coordinadores-edicion-ui.js?v=20261118-v18';
 import {instalarFiltros} from './control-coordinadores-filtros-ui.js?v=20261204-diseno-raitrai';
 import {accesoFirma} from './control-coordinadores-acceso-ui.js?v=20261118-v18';
 import {instalarAgenda} from './control-coordinadores-agenda-ui.js?v=20261118-v18';
-import {instalarDocumentos} from './control-coordinadores-documentos-ui.js?v=20261203-integral';
+import {instalarDocumentos} from './control-coordinadores-documentos-ui.js?v=20261229-cierre-equipo';
 import {exportarExcelActivos} from './control-coordinadores-excel.js?v=20261118-v18';
 // Control de Coordinadores · v11 · Modo prueba · Requiere controlCoordinadoresApi (backend incluido).
 import {instalarContratos} from './control-coordinadores-contratos-ui.js?v=20261209-dias-operacion';
@@ -319,7 +319,19 @@ function continuarSaldoAnexo(c,e,destinos){
 function documents(c,focusId=''){
  const d=modal('Documentos y anexos · '+U(c.nombre)),top=panelContratos(c),year=field('Año operativo · contratos y anexos',{options:[...$('coordAno').options].map(x=>[x.value,x.textContent])},String(state.ano)),list=node('div');
  year.input.onchange=async()=>{const ano=Number(year.input.value);d.close();state.ano=ano;$('coordAno').value=String(ano);await loadYear();if(!state.travelError)documents(latest(c.id)||c);};
- d._body.append(year.wrap,top,text('h2','Anexo 1 · Equipamiento y devolución'),node('div',{class:'row'},button('Preparar entrega',()=>prepare(latest(c.id)||c),'primary'),button('Correos enviados',()=>documentosNuevos.correos(c,'equipamiento'))),list,documentosNuevos.panel(c));
+ const estadoCierre=node('div',{class:'delivery'});
+ async function cargarCierre(){
+  try{
+   const {cierre}=await api('returnReviewRead',{coordinadorId:c.id,alcance:'coordinador'});
+   if(!d.open)return;
+   const estado=({todo:'Devolución completa',faltantes:'Revisión con excepciones',continua:'En continuidad'})[cierre.estado]||'Sin revisión general';
+   estadoCierre.replaceChildren(text('h3','Custodia del coordinador · '+estado),text('p',cierre.vigente?'Cierre vigente':'Requiere confirmación general','mini'));
+   const pendientes=cierre.filas.filter(l=>l.estado==='pendiente'||l.estado==='descontar'&&!l.bloqueada);
+   if(!pendientes.length&&cierre.vigente)estadoCierre.append(text('p','Sin implementos pendientes de resolución.','mini'));
+   for(const l of pendientes)estadoCierre.append(text('p',l.articulo+' · '+l.cantidad+' · '+(l.estado==='pendiente'?'Pendiente sin descuento':'Descuento asignado al grupo '+l.grupoCargo)));
+  }catch(e){if(d.open)estadoCierre.replaceChildren(text('p','No se pudo consultar el cierre general: '+e.message,'mini'));}
+ }
+ d._body.append(year.wrap,top,text('h2','Anexo 1 · Equipamiento y devolución'),estadoCierre,node('div',{class:'row'},button('Cerrar equipamiento del coordinador',()=>documentosNuevos.revisarGeneral(latest(c.id)||c,cargarCierre),'primary'),button('Preparar entrega',()=>prepare(latest(c.id)||c)),button('Correos enviados',()=>documentosNuevos.correos(c,'equipamiento'))),list,documentosNuevos.panel(c));
  const renderDeliveries=()=>{
   list.replaceChildren();const rows=state.entregas.filter(e=>e.coordinadorId===c.id&&entregaAno(e)===state.ano).sort((a,b)=>(b.creado?.seconds||0)-(a.creado?.seconds||0));if(!rows.length)list.append(text('p','Sin entregas registradas.','mini'));
   for(const e of rows){const box=node('section',{class:'delivery'});box.id='entrega-'+e.id;const estado=e.estado==='eliminando'?'Limpieza pendiente':e.estado==='preparada'?'Preparada':e.revisionDevolucion?(e.devolucionEstado==='en_revision'?'Devolución en revisión':'Devolución revisada'):'Entregada';box.append(text('h3',estado),text('p',`Folio ${e.id} · Año ${entregaAno(e)} · Devolución ${fecha(e.plazoOperativo||e.plazo)}`,'mini'));A(e.viajes).forEach(g=>box.append(text('p',`${tripTitle(g)} · ${fecha(g.inicio)} a ${fecha(g.fin)}`,'mini')));box.append(continuidadNode(e),tablaEquipamiento(e));if(A(e.continuidades).length)box.append(text('p','Continúa en '+e.continuidades.length+' viaje(s) / anexo(s) posteriores. Fecha operativa de devolución: '+fecha(e.plazoOperativo||e.plazo)+'. El anexo firmado original se conserva.','mini'));
@@ -337,7 +349,7 @@ function documents(c,focusId=''){
     if(e.firmado||e.respaldoRuta)actions.append(button('Descargar PDF firmado',async()=>showFile(await api('documentSignedPDF',{tipo:'equipamiento',documentoId:e.id,coordinadorId:c.id}),'Anexo 1 firmado')));
     actions.append(button('Editar / enviar a firma',()=>edicion.editar('equipamiento',e.id,c.id)),button('Versiones anteriores',()=>edicion.historial('equipamiento',e.id,c.id)));
     if(e.estado==='preparada')actions.append(button(e.lineas.length?'Confirmar entrega física':'Confirmar continuidad',async()=>{requireOperator();if(!confirm(e.lineas.length?'¿Confirmar que entregaste físicamente estos artículos?':'¿Confirmar que el equipo ya en custodia continúa, sin una nueva entrega física?'))return;await api('deliver',{coordinadorId:c.id,entregaId:e.id});},'primary'));
-    else if(e.flujoStock!==2)actions.append(button('Adaptar entrega anterior',()=>api('adoptDelivery',{coordinadorId:c.id,entregaId:e.id})));else if(e.lineas.some(l=>!l.rectificacion&&!l.cortesia))actions.append(button('Cerrar equipamiento del viaje',
+    else if(e.flujoStock!==2)actions.append(button('Adaptar entrega anterior',()=>api('adoptDelivery',{coordinadorId:c.id,entregaId:e.id})));else if(e.lineas.some(l=>!l.rectificacion&&!l.cortesia))actions.append(button('Revisión por folio · Bodega',
       ()=>documentosNuevos.revisar(e,()=>operacion.preparar(latest(c.id)||c,{soloContinuidad:true})),'primary'));
     if(e.estado==='entregada' && (e.firmado||e.respaldoRuta) &&
        A(e.lineas).some(l=>!l.cortesia&&!l.rectificacion&&Number(l.cantidad)>Number(l.devuelto||0))){
@@ -352,7 +364,7 @@ function documents(c,focusId=''){
   }
   if(focusId)list.querySelectorAll('section').forEach(x=>{if(x.id==='entrega-'+focusId)x.style.outline='2px solid #0d9488';});
  };
- renderDeliveries();const stop=onSnapshot(query(collection(db,'bodega_guia_entregas'),where('coordinadorId','==',c.id)),snap=>{state.entregas=state.entregas.filter(e=>e.coordinadorId!==c.id).concat(snap.docs.map(s=>({id:s.id,...s.data()})));renderDeliveries();},e=>notice(d._status,e.message,'error'));d._cleanup=stop;
+ void cargarCierre();renderDeliveries();const stop=onSnapshot(query(collection(db,'bodega_guia_entregas'),where('coordinadorId','==',c.id)),snap=>{state.entregas=state.entregas.filter(e=>e.coordinadorId!==c.id).concat(snap.docs.map(s=>({id:s.id,...s.data()})));renderDeliveries();},e=>notice(d._status,e.message,'error'));d._cleanup=stop;
 }
 
 function deleteWithPassword(c,e){
