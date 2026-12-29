@@ -1,9 +1,9 @@
-import { abrirPagoRendicion } from './control-coordinadores-pago-rendicion-ui.js?v=20261229-cierre-equipo-v2';
+import { abrirPagoRendicion } from './control-coordinadores-pago-rendicion-ui.js?v=20261229-cierre-equipo-v3';
 import {instalarEdicion} from './control-coordinadores-edicion-ui.js?v=20261118-v18';
 import {instalarFiltros} from './control-coordinadores-filtros-ui.js?v=20261204-diseno-raitrai';
 import {accesoFirma} from './control-coordinadores-acceso-ui.js?v=20261118-v18';
 import {instalarAgenda} from './control-coordinadores-agenda-ui.js?v=20261118-v18';
-import {instalarDocumentos} from './control-coordinadores-documentos-ui.js?v=20261229-cierre-equipo-v2';
+import {instalarDocumentos} from './control-coordinadores-documentos-ui.js?v=20261229-cierre-equipo-v3';
 import {exportarExcelActivos} from './control-coordinadores-excel.js?v=20261118-v18';
 // Control de Coordinadores · v11 · Modo prueba · Requiere controlCoordinadoresApi (backend incluido).
 import {instalarContratos} from './control-coordinadores-contratos-ui.js?v=20261209-dias-operacion';
