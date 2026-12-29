@@ -1,4 +1,5 @@
 import { app, db } from './firebase-init.js';
+import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/11.7.3/firebase-functions.js';
 
 import {
   collection,
@@ -2944,6 +2945,8 @@ async function abrirSolicitudPago(abono) {
       ? 'Guardar solicitud'
       : 'Guardar cambios';
 
+  el('btnGuardarSolicitudPago').disabled = Boolean(abono.abonoMasivoCoordinador);
+  if(abono.abonoMasivoCoordinador&&['FINALIZADO','ANULADO'].includes(estadoSolicitud))el('btnCambiarEstadoSolicitud')?.classList.add('hidden');
   el('solicitudPagoModal')
     .classList
     .add('open');
@@ -3251,6 +3254,7 @@ async function guardarSolicitudPago() {
     return;
   }
 
+  if (abono.abonoMasivoCoordinador) { alert("Usa Editar abono para cambiar monto, asunto o actualizar datos bancarios de la ficha."); return; }
   const solicitud =
     obtenerDatosSolicitudPago();
 
@@ -3946,6 +3950,7 @@ async function descargarSolicitudActual() {
   const tipoEjecucion =
     obtenerTipoEjecucion(abono);
 
+  if (abono.abonoMasivoCoordinador) { await exportarConAbonosCoordinadores([abono],tipoEjecucion,true); return; }
   const errorCaja = validarEjecucionCaja(abono);
   if (errorCaja) {
     alert(errorCaja);
@@ -4089,6 +4094,7 @@ async function exportarSolicitudesPago() {
     return;
   }
 
+  if (lista.some(x=>x.abonoMasivoCoordinador)) { await exportarConAbonosCoordinadores(lista,tipoEjecucion,false); return; }
   const fecha =
     new Date()
       .toISOString()
@@ -4233,6 +4239,9 @@ function abrirConfirmarPago() {
       ? 'SOLICITADO'
       : estadoActual;
 
+  for(const opcion of el('pagoNuevoEstado').options) opcion.disabled=Boolean(abono.abonoMasivoCoordinador)&&!(opcion.value==='ANULADO'||(estadoActual==='EXPORTADO'&&opcion.value==='FINALIZADO'));
+  if(abono.abonoMasivoCoordinador)el('pagoNuevoEstado').value=estadoActual==='EXPORTADO'?'FINALIZADO':'ANULADO';
+  el('pagoObservacionEstado').placeholder=abono.abonoMasivoCoordinador?'Referencia bancaria o motivo de anulación':'';
   el('pagoFechaEjecucion').value =
     nowISODate();
 
@@ -4313,6 +4322,7 @@ async function confirmarPagoEjecutado() {
 
   const nuevoEstado =
     el('pagoNuevoEstado').value;
+  if (abono.abonoMasivoCoordinador) { await confirmarEstadoAbonoCoordinador(abono,nuevoEstado); return; }
 
   const observacion =
     el('pagoObservacionEstado')
@@ -5304,6 +5314,7 @@ function asegurarFormaPagoDisponible(
 }
 
 function iniciarEdicion(abono) {
+  if (abono.abonoMasivoCoordinador) { void editarAbonoCoordinador(abono); return; }
   abonoEditandoId = abono.id;
 
   comprobanteActualURL =
@@ -5518,6 +5529,7 @@ function iniciarEdicion(abono) {
 }
 
 async function archivarAbono(abono) {
+  if (abono.abonoMasivoCoordinador) { await anularAbonoCoordinador(abono); return; }
   if (!confirm(`¿Archivar el abono de ${abono.moneda} ${fmtNumero(abono.monto)}?`)) {
     return;
   }
@@ -5929,7 +5941,7 @@ function renderResumen(lista = []) {
 
   lista
     .filter(abono =>
-      norm(abono.estado) !== 'ARCHIVADO'
+      norm(abono.estado) !== 'ARCHIVADO' && !(abono.abonoMasivoCoordinador&&normalizarEstadoEjecucion(abono.estadoSolicitudPago)==='ANULADO')
     )
     .forEach(abono => {
       const moneda =
@@ -6360,7 +6372,7 @@ function renderAbonos() {
       </td>
 
       <td>
-        ${escapeHTML(esCajaCoordinador(abono) ? 'Fondos para gastos del viaje' : abono.tipo || '')}
+        ${escapeHTML(abono.abonoMasivoCoordinador ? etiquetaConceptoCoordinador(abono.conceptoCoordinador)+' · '+(aplicacionesCoordinador[abono.aplicacionCoordinador]||'') : esCajaCoordinador(abono) ? 'Fondos para gastos del viaje' : abono.tipo || '')}
       </td>
 
       <td>
@@ -6782,6 +6794,7 @@ async function mostrarHistorialMovil() {
 }
 
 function conectarEventos() {
+  el('btnAbonoMasivoCoordinadores')?.addEventListener('click',()=>void abrirAbonoMasivoCoordinadores());
   for (const id of [
     'spCuentaOrigen', 'spCuentaDestino', 'spRutBeneficiario',
     'spChequeCuentaOrigen', 'spChequeRutBeneficiario',
@@ -8118,6 +8131,182 @@ function eventosOtros() {
       if(id==='abAno') void cargarGastosOtros();
     });
   }
+}
+
+
+// ABONOS A COORDINADORES — alta individual/masiva y confirmación bancaria.
+const apiAbonosCoordinadores = httpsCallable(getFunctions(app,'southamerica-west1'),'gestionarAbonosCoordinadores',{timeout:125000});
+const conceptosCoordinador = {
+  BONO:'Bono',ANTICIPO_HONORARIOS:'Anticipo de honorarios',REEMBOLSO:'Reembolso',
+  MOVILIZACION:'Movilización',FONDOS_VIAJE:'Fondos para gastos de viaje',OTRO:'Otro concepto'
+};
+const aplicacionesCoordinador={INDEPENDIENTE:'Pago independiente',ANTICIPO_HONORARIOS:'Descontar de los honorarios',FONDOS_RENDICION:'Fondos por rendir'};
+function etiquetaConceptoCoordinador(v){return conceptosCoordinador[v]||'Abono a coordinador';}
+let masivoOcupado=false;
+let masivoIntento=null;
+const claveIntentoMasivo=()=> 'rt.abonoCoordinadores.pendiente.'+(auth.currentUser?.uid||'');
+function leerIntentoMasivo(){try{return JSON.parse(sessionStorage.getItem(claveIntentoMasivo())||'null');}catch{return masivoIntento;}}
+function guardarIntentoMasivo(x){masivoIntento=x;try{if(x)sessionStorage.setItem(claveIntentoMasivo(),JSON.stringify(x));else sessionStorage.removeItem(claveIntentoMasivo());}catch{}}
+async function huellaIntentoMasivo(datos){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(datos)));return Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');}
+async function refrescarAbonosCoordinadores(){
+  await cargarAbonos(); if(!ES_VISTA_MOVIL)renderAbonos();
+}
+function avisoAbonoCoordinador(error){alert(error?.message||String(error));}
+function selectOpcionesMasivo(select,opciones){select.replaceChildren(...opciones.map(([v,t])=>new Option(t,v)));}
+function gruposMasivo(ano){return GRUPOS.filter(g=>getAnoGrupo(g)===String(ano)).sort((x,y)=>String(x.numeroNegocio||x.id).localeCompare(String(y.numeroNegocio||y.id),'es',{numeric:true}));}
+async function abrirAbonoMasivoCoordinadores(){
+  if(masivoOcupado||document.getElementById('modalAbonosMasivos'))return;
+  masivoOcupado=true;
+  try{
+    const [personas,config]=await Promise.all([getDocs(collection(db,'coordinadores')),getDoc(doc(db,RUTA_CONFIG_FINANZAS,DOC_CONFIG_SOLICITUD))]);
+    const lista=personas.docs.map(d=>({id:d.id,...d.data()})).filter(p=>p.id!=='_borradores'&&p.nombre).sort((x,y)=>x.nombre.localeCompare(y.nombre,'es'));
+    const modal=document.createElement('dialog');modal.id='modalAbonosMasivos';modal.className='abono-masivo-dialog';
+    modal.innerHTML=`<form method="dialog" class="abono-masivo-cuerpo">
+      <div class="abono-masivo-cab"><h2>Abono a coordinadores</h2><button type="button" id="mcCerrar" class="btn">Cerrar</button></div>
+      <div class="abono-masivo-grid">
+        <label>Año<select id="mcAno"></select></label><label>Concepto<select id="mcConcepto"></select></label>
+        <label>Aplicación financiera<select id="mcAplicacion"></select></label>
+        <label>Cuenta bancaria de origen<input id="mcOrigen" inputmode="numeric" /></label>
+        <label class="mc-ancho">Asunto / glosa bancaria<input id="mcAsunto" maxlength="120" placeholder="Ej. Bono temporada 2026" /></label>
+        <label>Monto general por persona (CLP)<input id="mcMonto" type="number" min="1" step="1" /></label>
+        <button id="mcAplicar" type="button" class="btn">Aplicar monto a seleccionados</button>
+      </div>
+      <div class="abono-masivo-tools"><input id="mcBuscar" placeholder="Buscar coordinador" /><label><input id="mcTodos" type="checkbox" /> Seleccionar visibles</label></div>
+      <div class="mc-tabla"><table><thead><tr><th>Seleccionar</th><th>Datos bancarios</th><th>Viaje (si corresponde)</th><th>Monto CLP</th></tr></thead><tbody id="mcFilas"></tbody></table></div>
+      <p id="mcEstado" role="status"></p><div class="abono-masivo-cab"><strong id="mcTotal"></strong><button id="mcGuardar" type="button" class="btn primary">Generar solicitudes de pago</button></div>
+    </form>`;
+    document.body.append(modal);
+    const $=i=>modal.querySelector('#'+i);
+    selectOpcionesMasivo($('mcAno'),obtenerAnosDisponibles().map(x=>[x,x]));
+    $('mcAno').value=el('filtroAno')?.value||getAnoComercialActual();
+    selectOpcionesMasivo($('mcConcepto'),Object.entries(conceptosCoordinador));
+    selectOpcionesMasivo($('mcAplicacion'),Object.entries(aplicacionesCoordinador));
+    $('mcOrigen').value=config.data()?.cuentaOrigen||'4109651';
+    const filas=new Map(lista.map(p=>[p.id,{p,seleccion:false,monto:'',grupoId:''}]));
+    const bancoOk=p=>{const b=datosBancariosCaja(p),n=v=>norm(v).replace(/[^A-Z0-9]/g,'');const codigo=b.codigoBanco||[...BANCOS_CAJA].find(([k,x])=>n(x)===n(b.banco)||n(k)===n(b.banco))?.[0];return !!(codigo&&/^\d{1,25}$/.test(b.cuentaDestino)&&/^\d{6,8}[0-9K]$/.test(b.rutBeneficiario));};
+    const visibles=()=>[...filas.values()].filter(f=>norm(f.p.nombre).includes(norm($('mcBuscar').value)));
+    function actualizar(){
+      const elegidas=[...filas.values()].filter(f=>f.seleccion),total=elegidas.reduce((s,f)=>s+(Number(f.monto)||0),0);
+      $('mcTotal').textContent=elegidas.length+' seleccionado(s) · CLP $'+fmtNumero(total);
+      $('mcTodos').checked=visibles().length>0&&visibles().every(f=>f.seleccion);
+      $('mcTodos').indeterminate=!$('mcTodos').checked&&visibles().some(f=>f.seleccion);
+    }
+    function render(){
+      const grupos=gruposMasivo($('mcAno').value);
+      const opciones=[['','Sin grupo'],...grupos.map(g=>[g.id,[g.numeroNegocio,g.nombreGrupo||g.colegio||g.nombre||g.destino].filter(Boolean).join(' · ')])];
+      $('mcFilas').replaceChildren();
+      for(const f of visibles()){
+        const tr=document.createElement('tr');
+        const td=()=>tr.appendChild(document.createElement('td'));
+        const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.checked=f.seleccion;
+        label.append(check,document.createTextNode(' '+f.p.nombre));td().append(label);
+        const b=td();b.textContent=bancoOk(f.p)?'Disponibles':'Revisar ficha';b.className=bancoOk(f.p)?'mc-ok':'mc-warn';
+        const g=document.createElement('select');selectOpcionesMasivo(g,opciones);g.value=f.grupoId;g.disabled=!f.seleccion;td().append(g);
+        const m=document.createElement('input');m.type='number';m.min='1';m.step='1';m.value=f.monto;m.disabled=!f.seleccion;td().append(m);
+        check.onchange=()=>{f.seleccion=check.checked;if(f.seleccion&&!f.monto)f.monto=$('mcMonto').value;m.value=f.monto;g.disabled=m.disabled=!f.seleccion;actualizar();};
+        g.onchange=()=>{f.grupoId=g.value;};m.oninput=()=>{f.monto=m.value;actualizar();};
+        $('mcFilas').append(tr);
+      }
+      actualizar();
+    }
+    $('mcConcepto').onchange=()=>{$('mcAplicacion').value=$('mcConcepto').value==='FONDOS_VIAJE'?'FONDOS_RENDICION':$('mcConcepto').value==='ANTICIPO_HONORARIOS'?'ANTICIPO_HONORARIOS':'INDEPENDIENTE';};
+    $('mcAno').onchange=()=>{for(const f of filas.values())f.grupoId='';render();};
+    $('mcBuscar').oninput=render;
+    $('mcTodos').onchange=()=>{for(const f of visibles()){f.seleccion=$('mcTodos').checked;if(f.seleccion&&!f.monto)f.monto=$('mcMonto').value;}render();};
+    $('mcAplicar').onclick=()=>{for(const f of filas.values())if(f.seleccion)f.monto=$('mcMonto').value;render();};
+    let enviando=false;
+    $('mcCerrar').onclick=()=>{if(!enviando)modal.close();};modal.addEventListener('cancel',e=>{if(enviando)e.preventDefault();});
+    modal.addEventListener('close',()=>modal.remove(),{once:true});
+    $('mcGuardar').onclick=async()=>{
+      if(enviando)return;
+      const elegidas=[...filas.values()].filter(f=>f.seleccion),aplicacion=$('mcAplicacion').value;
+      const datos={accion:'crear',ano:$('mcAno').value,concepto:$('mcConcepto').value,aplicacion,asunto:$('mcAsunto').value.trim(),cuentaOrigen:$('mcOrigen').value,
+        filas:elegidas.map(f=>({coordinadorId:f.p.id,grupoId:f.grupoId,monto:Number(f.monto)}))};
+      if(!elegidas.length||elegidas.length>60||!datos.asunto||!datos.cuentaOrigen||datos.filas.some(f=>!Number.isSafeInteger(f.monto)||f.monto<=0||(aplicacion!=='INDEPENDIENTE'&&!f.grupoId))){$('mcEstado').textContent='Completa asunto, cuenta, montos y viajes requeridos. Máximo 60 por lote.';return;}
+      if(elegidas.some(f=>!bancoOk(f.p))){$('mcEstado').textContent='Revisa los datos bancarios de: '+elegidas.filter(f=>!bancoOk(f.p)).map(f=>f.p.nombre).join(', ');return;}
+      if(!confirm('¿Generar '+elegidas.length+' solicitudes por CLP $'+fmtNumero(datos.filas.reduce((s,f)=>s+f.monto,0))+'? No se marcarán como pagadas.'))return;
+      enviando=true; $('mcGuardar').disabled=true;
+      const huella=await huellaIntentoMasivo(datos);
+      masivoIntento=leerIntentoMasivo();
+      if(masivoIntento&&masivoIntento.huella!==huella){$('mcEstado').textContent='Hay un envío anterior sin confirmar. Reintenta con los mismos datos para evitar duplicados.';enviando=false;$('mcGuardar').disabled=false;return;}
+      if(!masivoIntento)guardarIntentoMasivo({huella,lote:crypto.randomUUID()});
+      enviando=true;$('mcGuardar').disabled=true;$('mcCerrar').disabled=true;$('mcEstado').textContent='Generando solicitudes…';
+      try{
+        const r=await apiAbonosCoordinadores({...datos,lote:masivoIntento.lote});
+        guardarIntentoMasivo(null);modal.close();
+        await refrescarAbonosCoordinadores();
+        el('filtroAno').value=datos.ano;el('filtroTipo').value='caja_coordinador';el('filtroDestino').value='';el('filtroEstado').value='';el('filtroBuscar').value=r.data.lote;if(el('filtroUsuario'))el('filtroUsuario').value='';renderAbonos();
+        alert(r.data.cantidad+' solicitudes generadas. Usa Exportar solicitudes.');
+      }catch(error){
+        if(['functions/failed-precondition','functions/invalid-argument','functions/permission-denied'].includes(error.code))guardarIntentoMasivo(null);
+        $('mcEstado').textContent=error.message||'Error al registrar. Reintenta con los mismos datos.';
+      }finally{enviando=false;$('mcGuardar').disabled=false;$('mcCerrar').disabled=false;}
+    };
+    render();modal.showModal();
+  }catch(e){avisoAbonoCoordinador(e);}finally{masivoOcupado=false;}
+}
+async function editarAbonoCoordinador(a){
+  if(normalizarEstadoEjecucion(a.estadoSolicitudPago)!=='SOLICITADO')return alert('Solo se edita antes de exportar. Para corregir una transferencia no realizada, anúlala y crea otra.');
+  const asunto=prompt('Asunto del abono',a.asunto||a.servicioNombre);if(asunto===null)return;
+  const valor=prompt('Monto CLP entero',String(a.monto));if(valor===null)return;
+  const origen=prompt('Cuenta de origen',a.solicitudPago?.cuentaOrigen||'');if(origen===null)return;
+  if(!confirm('Guardar y actualizar datos bancarios desde la ficha del coordinador.'))return;
+  try{await apiAbonosCoordinadores({accion:'editar',abonoId:a.id,version:a.version,asunto,monto:Number(valor),cuentaOrigen:origen});await refrescarAbonosCoordinadores();}catch(e){avisoAbonoCoordinador(e);}
+}
+async function anularAbonoCoordinador(a){
+  const estado=normalizarEstadoEjecucion(a.estadoSolicitudPago);
+  if(!['SOLICITADO','EXPORTADO'].includes(estado))return alert('No se puede anular un pago confirmado.');
+  const observacion=prompt(estado==='EXPORTADO'?'Confirma que el banco NO ejecutó esta transferencia. Indica el motivo de anulación:':'Motivo de anulación:');
+  if(!observacion?.trim())return;
+  if(!confirm('¿Anular definitivamente la solicitud?'))return;
+  try{await apiAbonosCoordinadores({accion:'estado',abonoId:a.id,version:a.version,estado:'ANULADO',observacion});await refrescarAbonosCoordinadores();}catch(e){avisoAbonoCoordinador(e);}
+}
+async function confirmarEstadoAbonoCoordinador(a,nuevo){
+  if(!['FINALIZADO','ANULADO'].includes(nuevo))return alert('Usa Exportar solicitudes para exportar. No se reabre un abono ya exportado; anúlalo solo si el banco no lo ejecutó.');
+  const estado=normalizarEstadoEjecucion(a.estadoSolicitudPago);
+  if(nuevo==='FINALIZADO'&&estado!=='EXPORTADO')return alert('Primero exporta y confirma la transferencia en el banco.');
+  if(nuevo==='ANULADO'&&!['SOLICITADO','EXPORTADO'].includes(estado))return alert('Este abono no se puede anular.');
+  const file=el('pagoArchivo')?.files?.[0];
+  const tipoDocumento=el('pagoTipoDocumento').value?normalizarTipoDocumento(el('pagoTipoDocumento').value):'',numeroDocumento=limpiarIdentificadorPago(el('pagoNumeroDocumento').value);
+  if(file&&(nuevo!=='FINALIZADO'||!tipoDocumento||(['FACTURA','BOLETA','COMPROBANTE'].includes(tipoDocumento)&&!numeroDocumento)||file.size>25*1024*1024))return alert('Para adjuntar comprobante, confirma el pago e identifica el documento (máximo 25 MB).');
+  const obs=el('pagoObservacionEstado').value.trim();
+  if(!obs)return alert('Ingresa referencia bancaria o motivo.');
+  if(!confirm(nuevo==='FINALIZADO'?'¿Confirmas que el banco ejecutó la transferencia?':'¿Confirmas que el banco no ejecutó esta transferencia y deseas anularla?'))return;
+  const btn=el('btnConfirmarPagoEjecutado');btn.disabled=true;
+  try{const archivo=file?(await subirArchivosAbono([{file,tipoDocumento,numeroDocumento}],a,a.id,[]))[0]:null;await apiAbonosCoordinadores({accion:'estado',abonoId:a.id,version:a.version,estado:nuevo,observacion:obs,fecha:el('pagoFechaEjecucion').value,archivo});await refrescarAbonosCoordinadores();cerrarConfirmarPago();cerrarSolicitudPago();alert('Estado guardado.');}catch(e){avisoAbonoCoordinador(e);}finally{btn.disabled=false;}
+}
+let exportacionCoordinadoresEnCurso=false;
+async function exportarConAbonosCoordinadores(lista,tipo,individual){
+  if(exportacionCoordinadoresEnCurso)return;
+  if(!window.XLSX)return alert('No se cargó Excel.');
+  exportacionCoordinadoresEnCurso=true;
+  try{
+    const email=auth.currentUser?.email||'';
+    if(individual&&normalizarEstadoEjecucion(lista[0].estadoSolicitudPago)==='EXPORTADO'){
+      if(!confirm('Esta solicitud YA fue exportada. Descarga solo para recuperar el archivo; no la pagues dos veces.'))return;
+      const s=await getDoc(doc(db,RUTA_ABONOS,lista[0].id));
+      const x={...s.data(),id:s.id};
+      if(normalizarEstadoEjecucion(x.estadoSolicitudPago)!=='EXPORTADO'||validarEjecucionCaja(x))throw Error('La solicitud cambió o no es válida.');
+      descargarArchivoSolicitudes([x],'RECUPERACION_'+x.id+'.xlsx',tipo);return;
+    }
+    if(lista.length>200)throw Error('Filtra hasta 200 solicitudes por exportación.');
+    const actualizadas=await runTransaction(db,async tx=>{
+      const refs=lista.map(a=>doc(db,RUTA_ABONOS,a.id)),docs=await Promise.all(refs.map(r=>tx.get(r)));
+      const actuales=docs.map((s,i)=>{const x={...s.data(),id:s.id};
+        if(!s.exists()||x.estado==='ARCHIVADO'||normalizarEstadoEjecucion(x.estadoSolicitudPago)!=='SOLICITADO'||Number(x.version||1)!==Number(lista[i].version||1)||obtenerTipoEjecucion(x)!==tipo||validarEjecucionCaja(x)||!x.solicitudPago)throw Error('Una solicitud cambió. Recarga la lista antes de exportar.');
+        return x;
+      });
+      for(const [i,x] of actuales.entries()){
+        tx.update(refs[i],{estadoSolicitudPago:'EXPORTADO','solicitudPago.estado':'EXPORTADO','solicitudPago.exportadoAt':serverTimestamp(),'solicitudPago.exportadoByEmail':email,updatedAt:serverTimestamp(),updatedByEmail:email,version:Number(x.version||1)+1});
+        tx.set(doc(collection(refs[i],'Historial')),{tipoCambio:'SOLICITUD_PAGO_EXPORTADA',estadoAnterior:'SOLICITADO',estadoNuevo:'EXPORTADO',tipoEjecucion:tipo,changedAt:serverTimestamp(),changedByEmail:email});
+      }
+      return actuales;
+    });
+    descargarArchivoSolicitudes(actualizadas,'solicitudes_'+tipo.toLowerCase()+'_'+nowISODate()+'.xlsx',tipo);
+    await refrescarAbonosCoordinadores();if(!individual)cerrarExportarSolicitudes();
+    alert(actualizadas.length+' solicitudes exportadas.');
+  }catch(e){avisoAbonoCoordinador(e);try{await refrescarAbonosCoordinadores();}catch(_){}}
+  finally{exportacionCoordinadoresEnCurso=false;}
 }
 
 async function inicializar() {
