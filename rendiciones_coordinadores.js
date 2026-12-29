@@ -1,5 +1,4 @@
-import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=conversion-usd-clp-1';
-// rendiciones_coordinadores.js
+import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=abonos-conversion-1';// rendiciones_coordinadores.js
 // Rendición de gastos por grupo/coordinador (basado en Revisión financiera v2)
 
 import { app, db } from './firebase-init.js';
