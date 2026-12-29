@@ -350,12 +350,13 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
         const extra=Math.max(0,-saldoCLP)+Math.max(0,-ajuste);
         const descuento=Math.max(0,saldoCLP)+base.equipo+Math.max(0,ajuste);
         const reembolso=Math.max(0,extra-descuento);
-        const saldoHonorarios=aprobado.liquido-Math.max(0,descuento-extra);
+        const saldoHonorarios=aprobado.liquido-Math.max(0,descuento-extra)-(base.anticiposHonorarios||0);
         const honorarios=Math.max(0,saldoHonorarios);
         netoPrevisto=honorarios+reembolso;
         if(saldo)saldo.textContent='Saldo USD: '+usd.format(saldoUSD)+(saldoUSD&&autorizado?' · Ajuste CLP: '+clp.format(ajuste):'');
         const sucio=datosModificados();
         total.textContent=sucio?'Guarda los cambios de la ficha para continuar.':!valido||!autorizado?'Total pendiente de revisión':
+          (base.anticiposHonorarios?'Anticipos ya pagados: '+clp.format(base.anticiposHonorarios)+' · ':'')+
           'Honorarios: '+clp.format(honorarios)+' · Reembolso: '+clp.format(reembolso)+' · Total: '+clp.format(netoPrevisto)+
           (saldoHonorarios<0?' · Saldo por regularizar: '+clp.format(-saldoHonorarios):'');
         const bloqueado=sucio||!valido||!autorizado||base.equipoPendiente||!urlActa;
