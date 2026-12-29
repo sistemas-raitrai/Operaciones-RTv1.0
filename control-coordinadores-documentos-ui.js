@@ -1,4 +1,4 @@
-import {abrirCierreEquipamiento} from './control-coordinadores-equipamiento-cierre-ui.js?v=20261229-cierre-equipo-v2';
+import {abrirCierreEquipamiento} from './control-coordinadores-equipamiento-cierre-ui.js?v=20261229-cierre-equipo-v3';
 // Manual Anexo 2, revisión de equipamiento y copias por correo · v13.
 export function instalarDocumentos(h){
  const {state,api,node,text,button,modal,field,formSave,requireOperator,copy,showFile,fileData,capturaFirma,uniformarAcciones,edicion}=h;
