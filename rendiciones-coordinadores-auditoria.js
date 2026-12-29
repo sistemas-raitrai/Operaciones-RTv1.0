@@ -536,8 +536,15 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
       const fila = tabla(pago, ['Concepto', 'Monto']);
       fila('Bruto acordado', clp(bruto || 0));
       fila('Líquido de boleta', clp(liquido));
-      fila('Saldo CLP (positivo a favor de Rai Trai)', clp(saldoCLP));
-      fila('Saldo USD (positivo a favor de Rai Trai)', 'USD ' + numero.format(saldo('USD')));
+      const saldoUSD = saldo('USD');
+      function conceptoSaldo(moneda, valor) {
+        if (valor > 0) return `Saldo ${moneda} a favor de Rai Trai`;
+        if (valor < 0) return `Saldo ${moneda} a favor del coordinador`;
+        return `Saldo ${moneda} sin diferencias`;
+      }
+
+      fila(conceptoSaldo('CLP', saldoCLP), clp(Math.abs(saldoCLP)));
+      fila(conceptoSaldo('USD', saldoUSD), 'USD ' + numero.format(Math.abs(saldoUSD)));
       fila('Proyección CLP antes de revisión de pago', proyeccionCLP);
       if (aprobado?.pago) pago.append(nodo('p','Pago registrado · '+clp(aprobado.pago.monto),'ren-total'));
       else if (aprobado?.lotePagoId) pago.append(nodo('p','Incluido en lote bancario','ren-total'));
