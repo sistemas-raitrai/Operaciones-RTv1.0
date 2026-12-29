@@ -3,7 +3,14 @@ import {collection,getDocs} from 'https://www.gstatic.com/firebasejs/11.7.3/fire
 import {onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/11.7.3/firebase-auth.js';
 
 const URLS={gestion:'https://obtenergestionencuestaviaje-r3llfis4wa-tl.a.run.app',actualizar:'https://actualizarencuestaviaje-r3llfis4wa-tl.a.run.app',ajustes:'https://us-central1-sist-op-rt.cloudfunctions.net/gestionarResultadosEncuestas'};
-const $=id=>document.getElementById(id), str=v=>String(v??'').trim(), n=v=>Number.isFinite(Number(v))?Number(v):0;
+// Aislar IDs de este módulo de los del encabezado compartido.
+const RESULT_DIALOG_IDS={modal:'rtResultadosEncuestasDialog',modalBody:'rtResultadosEncuestasBody',modalClose:'rtResultadosEncuestasClose'};
+const $=id=>{
+  const root=document.getElementById('resultadosEncuestasRoot');
+  if(root&&id===root.id)return root;
+  const mapped=RESULT_DIALOG_IDS[id]||id;
+  return root?.querySelector('#'+CSS.escape(mapped))||root?.querySelector('#'+CSS.escape(id))||document.getElementById(mapped)||document.getElementById(id);
+}, str=v=>String(v??'').trim(), n=v=>Number.isFinite(Number(v))?Number(v):0;
 const norm=v=>str(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ');
 const upper=v=>typeof v==='string'?v.toLocaleUpperCase('es-CL'):v;
 const esc=v=>str(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -261,17 +268,68 @@ function renderDetail(ds){
 function renderTracking(ds){
   const headers=['Grupo / encuesta','Habilitados','Respondieron','Pendientes','Avance %','Históricas','Penalización de viaje'];
   const rows=ds.map(d=>{const s=participantStats(d);return [d.groupLabel+(d.shared?' (compartida)':''),s?.total??'',s?.responded??'',s?.pending??'',s?.total?+(100*s.responded/s.total).toFixed(1):'',d.historical,state.adjustReady?penalty(d,'viaje'):''];});
-  $('tracking').innerHTML='<div class="panel"><h2>Seguimiento por grupo</h2><p class="muted">Las encuestas compartidas se muestran una vez. Las respuestas históricas de pasajeros dados de baja no se suman a la participación vigente.</p>'+exportButtons('tracking')+'<div class="toolbar"><button id="syncAll" class="primary">Sincronizar nóminas seleccionadas ('+ds.length+')</button></div><div class="table-wrap"><table data-sort-id="tracking"><thead><tr>'+headers.map(h=>'<th>'+esc(upper(h))+'</th>').join('')+'<th>Acciones</th></tr></thead><tbody>'+rows.map((r,i)=>'<tr>'+r.map(c=>'<td data-sort-value="'+esc(c)+'" data-sort-number="'+(typeof c==='number'?'1':'0')+'">'+esc(upper(c))+'</td>').join('')+'<td><button data-open="'+esc(ds[i].id)+'">Ver / configurar</button> <button data-sync="'+esc(ds[i].id)+'">Actualizar nómina</button></td></tr>').join('')+'</tbody></table></div></div>';
+  $('tracking').innerHTML='<div class="panel"><h2>Seguimiento por grupo</h2><p class="muted">Las encuestas compartidas se muestran una vez. Las respuestas históricas de pasajeros dados de baja no se suman a la participación vigente.</p>'+exportButtons('tracking')+'<div class="toolbar"><button id="syncAll" class="primary">Sincronizar nóminas seleccionadas ('+ds.length+')</button></div><div class="table-wrap"><table data-sort-id="tracking"><thead><tr>'+headers.map(h=>'<th>'+esc(upper(h))+'</th>').join('')+'<th>Acciones</th></tr></thead><tbody>'+rows.map((r,i)=>'<tr>'+r.map(c=>'<td data-sort-value="'+esc(c)+'" data-sort-number="'+(typeof c==='number'?'1':'0')+'">'+esc(upper(c))+'</td>').join('')+'<td><button type="button" data-rt-survey-open="'+esc(ds[i].id)+'">Ver / configurar</button> <button type="button" data-rt-survey-sync="'+esc(ds[i].id)+'">Actualizar nómina</button></td></tr>').join('')+'</tbody></table></div></div>';
   const noSurvey=state.groups.filter(g=>match('year',[str(g.anoViaje)])&&match('destination',destParts(destination(g)))&&match('group',[g.id])&&(!$( 'from').value||iso(g.fechaInicio)>=$( 'from').value)&&(!$( 'to').value||iso(g.fechaInicio)<=$( 'to').value)&&!state.catalog.some(e=>uniq([e.grupoDocId,...arr(e.grupoDocIds)].map(str)).includes(g.id)));
   if(noSurvey.length&&!['coordinator','hotel','activity','provider'].some(id=>choices(id).length))$('tracking').insertAdjacentHTML('beforeend','<div class="panel"><h2>Grupos sin encuesta vigente ('+noSurvey.length+')</h2><p class="muted">No se suman a los totales de participación porque no tienen nómina de encuesta habilitada.</p>'+table(['Grupo','Año','Destino'],noSurvey.map(g=>[title(g),g.anoViaje,destination(g)]))+'</div>');
   bindExport('tracking',snapshot('SEGUIMIENTO DE PARTICIPACIÓN',headers,rows,null,'tracking'));
-  $('tracking').querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>openGroup(b.dataset.open));$('tracking').querySelectorAll('[data-sync]').forEach(b=>b.onclick=()=>sync([b.dataset.sync]));$('syncAll').onclick=()=>sync(ds.map(d=>d.id));
+  $('syncAll').onclick=()=>sync(ds.map(d=>d.id));
 }
 async function sync(ids){if(state.loading||!ids.length||!confirm('¿Sincronizar '+ids.length+' nóminas? Se conservan respuestas y enlaces.'))return;busy(true);let done=0;const errs=[];try{for(const id of ids){try{await api(URLS.actualizar,{encuestaId:id,modo:'sincronizar_nomina'});const old=state.data.find(d=>d.id===id);const g=await api(URLS.gestion,{encuestaId:id,resultadosIdentidades:true});if(old)state.data[state.data.indexOf(old)]=normalizeSurvey({...old.e,...g.encuesta,id},g);}catch(e){errs.push(id+': '+e.message);state.failed.push({id,name:state.data.find(d=>d.id===id)?.groupLabel||id,error:e.message});state.data=state.data.filter(d=>d.id!==id);}status('Sincronizando '+(++done)+' / '+ids.length);}refreshFilters();render();status('Sincronización terminada. '+(errs.length?errs.join(' | '):ids.length+' nóminas actualizadas.'),!!errs.length);}finally{busy(false);}}
 function showError(e){status(e.message||String(e),true);}
-function modal(html){$('modalBody').innerHTML=html;enhanceTables($('modalBody'));if(!$('modal').open)$('modal').showModal();}
+function prepareResultsDialog(){
+  const root=$('resultadosEncuestasRoot');
+  const dialog=root.querySelector('dialog#modal,dialog#'+RESULT_DIALOG_IDS.modal);
+  if(!dialog)throw Error('No existe la ventana de configuración de encuestas.');
+  // Evitar que las reglas globales del sistema o sus manejadores para #modal se apliquen aquí.
+  for(const [oldId,newId] of Object.entries(RESULT_DIALOG_IDS)){
+    const node=root.querySelector('#'+CSS.escape(oldId));
+    if(node)node.id=newId;
+  }
+  if(!root.querySelector('#rtResultadosEncuestasDialogStyle')){
+    const style=document.createElement('style');style.id='rtResultadosEncuestasDialogStyle';
+    style.textContent=`
+      #resultadosEncuestasRoot dialog#rtResultadosEncuestasDialog:not([open]){display:none!important}
+      #resultadosEncuestasRoot dialog#rtResultadosEncuestasDialog[open]{
+        display:block!important;visibility:visible!important;opacity:1!important;
+        position:fixed!important;inset:0!important;margin:auto!important;
+        width:min(1050px,95vw)!important;max-width:95vw!important;max-height:90vh!important;
+        height:fit-content!important;overflow:auto!important;box-sizing:border-box!important;
+        background:#fff!important;color:#182d45;border:1px solid #d7e3ef;border-radius:12px;
+        padding:1rem;z-index:2147483000;pointer-events:auto!important;transform:none!important;
+      }
+      #resultadosEncuestasRoot dialog#rtResultadosEncuestasDialog::backdrop{background:#182d4580}
+      @media print{#resultadosEncuestasRoot dialog#rtResultadosEncuestasDialog[open]{display:none!important}}
+    `;
+    root.append(style);
+  }
+  const close=$('modalClose');if(close)close.type='button';
+  return dialog;
+}
+function modal(html){
+  const dialog=prepareResultsDialog(),body=$('modalBody');
+  if(!body)throw Error('Falta el contenido de la ventana de configuración.');
+  body.innerHTML=html;enhanceTables(body);
+  dialog.hidden=false;
+  if(!dialog.open)dialog.showModal();
+  dialog.scrollTop=0;
+}
+function bindTrackingActions(){
+  const tracking=$('tracking');
+  // Delegación en un contenedor estable: funciona después de filtrar, ordenar y renderizar.
+  tracking.addEventListener('click',ev=>{
+    const button=ev.target.closest?.('button[data-rt-survey-open],button[data-rt-survey-sync]');
+    if(!button||!tracking.contains(button))return;
+    ev.preventDefault();ev.stopPropagation();
+    const id=button.dataset.rtSurveyOpen||button.dataset.rtSurveySync;
+    try{
+      if(!state.data.some(d=>str(d.id)===str(id)))throw Error('No se encontró esta encuesta. Actualiza los datos y vuelve a intentarlo.');
+      if(button.hasAttribute('data-rt-survey-open'))openGroup(id);
+      else sync([id]).catch(showError);
+    }catch(error){console.error('[RESULTADOS ENCUESTAS] Configuración de grupo:',error);showError(error);alert(error.message||String(error));}
+  },true);
+}
 function openGroup(id){
-  const d=state.data.find(x=>x.id===id);if(!d)return;const a=adjustment(d),s=participantStats(d,'general');
+  const d=state.data.find(x=>str(x.id)===str(id));if(!d)throw Error('No se encontró la encuesta seleccionada. Actualiza los datos.');const a=adjustment(d),s=participantStats(d,'general');
   const activities=d.rows.filter(r=>r.category==='actividad');
   modal('<h2>'+esc(d.groupLabel)+'</h2><p>'+esc(d.dest)+' · '+esc(d.year)+(d.shared?' · Encuesta compartida':'')+'</p><div class="kpis">'+kpi('Habilitados',s?.total??'—')+kpi('Respondieron',s?.responded??'—')+kpi('Pendientes',s?.pending??'—')+kpi('Penalización viaje',state.adjustReady?pct(penalty(d,'viaje')):'—')+'</div><div class="toolbar"><button id="modalSync">Actualizar nómina (conservar respuestas)</button><button id="override" '+(!state.adjustReady?'disabled':'')+'>Excepción de ponderación</button><button id="history" '+(!state.adjustReady?'disabled':'')+'>Historial</button></div><h3>Participantes</h3><p class="muted">Solo seguimiento; no se vincula con notas ni comentarios.</p><div class="toolbar"><input id="participantSearch" placeholder="Buscar nombre"><select id="participantStatus"><option value="">Todos</option><option value="yes">Respondieron</option><option value="no">Pendientes</option></select></div><div id="participantsTable"></div><h3>Correcciones de actividades</h3><p class="muted">Se conservan los resultados originales. La transferencia se aplica a la encuesta completa, incluidas encuestas compartidas.</p><div class="table-wrap"><table><thead><tr><th>Actividad original</th><th>Evaluaciones</th><th>Nota</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>'+activities.map(r=>{const x=counts(r.raw,'general'),c=a.corrections?.[r.q];return '<tr><td>'+esc(r.name)+'</td><td>'+esc(x?.total??'—')+'</td><td>'+fmt(x?.total?x.sum/x.total:NaN)+'</td><td>'+esc(c?.action==='annul'?'Anulada':c?.action==='transfer'?'Transferida a '+c.target.nombre:'Vigente')+'</td><td><button data-annul="'+esc(r.q)+'" '+(!state.adjustReady?'disabled':'')+'>Anular</button> <button data-transfer="'+esc(r.q)+'" '+(!state.adjustReady?'disabled':'')+'>Transferir</button> '+(c?'<button data-restore="'+esc(r.q)+'">Restaurar</button>':'')+'</td></tr>';}).join('')+'</tbody></table></div>');
   if(d.dest===MIX){
@@ -454,6 +512,7 @@ function render(){const ds=filtered();$('filterCount').textContent=ds.length+' d
   $(section).querySelectorAll('table[data-sort-id]').forEach(t=>{const rule=state.sorts[t.dataset.sortId];if(rule)applyDomSort(t,rule.col,rule.dir);});
 }
 function setup(){
+  prepareResultsDialog();bindTrackingActions();
   $('resultadosEncuestasRoot').querySelectorAll('select option').forEach(o=>o.textContent=upper(o.textContent));
   $('resultadosEncuestasRoot').addEventListener('click',e=>{const button=e.target.closest('.sort-head');if(!button)return;const th=button.closest('th'),t=th?.closest('table');if(!t)return;const col=+th.dataset.col,key=t.dataset.sortId,old=state.sorts[key];const dir=old?.col===col?-old.dir:(col===0&&t.tBodies[0]?.rows[0]?.cells[col]?.dataset.sortNumber!=='1'?1:-1);state.sorts[key]={col,dir};applyDomSort(t,col,dir);if(key==='chartTable'&&state.chart&&state.chartData){const order=ordered(state.chartData.rows,key).slice(0,30),labels=order.map(r=>r[0]);state.chart.data.labels=labels;state.chart.data.datasets.forEach((d,i)=>{d.data=order.map(r=>r[i+1]===''?null:r[i+1]);});state.chart.update('none');state.chartData.chart=state.chart.toBase64Image();}});
   $('tabs').innerHTML=tabs.map(([id,label])=>'<button data-tab="'+id+'">'+esc(upper(label))+'</button>').join('');$('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{state.tab=b.dataset.tab;render();});
