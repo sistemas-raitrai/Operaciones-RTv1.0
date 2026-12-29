@@ -1,4 +1,4 @@
-import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=abonos-coordinadores-1';
+import { instalarAuditoriaRendicion } from './rendiciones-coordinadores-auditoria.js?v=conversion-usd-clp-1';
 // rendiciones_coordinadores.js
 // Rendición de gastos por grupo/coordinador (basado en Revisión financiera v2)
 
@@ -968,8 +968,22 @@ function renderTablaDescuentos() {
 
 /* ====================== RESUMEN + PRINT ====================== */
 
+// Respeta el criterio archivado en rendiciones históricas.
+function gastoAuditoriaEnCLP(item) {
+  const datos = datosActa;
+  if (!datos || datos.ficha.grupoId !== state.filtros.grupo ||
+      datos.ficha.coordinadorId !== coordinadorAuditoriaId) return null;
+  const aprobado = datos.aprobado;
+  if (aprobado && aprobado.criterioConversionUSD !== 1) return null;
+  const lista = aprobado?.movimientos?.gastos || datos.ficha.gastos;
+  const gasto = lista.find(g => g.id === item.id);
+  return gasto?.moneda === 'USD' && Number.isFinite(gasto.tipoCambio) &&
+    gasto.tipoCambio > 0 && Number.isSafeInteger(gasto.equivalenteCLP) &&
+    gasto.equivalenteCLP >= 0 ? gasto.equivalenteCLP : null;
+}
+
 // Suma montos separando por moneda (CLP / USD)
-function sumMontosByMoneda(items, getter = (it) => it.monto, defaultMoneda = 'CLP') {
+function sumMontosByMoneda(items, getter = (it) => it.monto, defaultMoneda = 'CLP', sonGastos = false) {
   const totals = { CLP: 0, USD: 0 };
 
   for (const it of items || []) {
@@ -978,7 +992,10 @@ function sumMontosByMoneda(items, getter = (it) => it.monto, defaultMoneda = 'CL
     const num = Number(val);
     if (!isFinite(num)) continue;
 
-    if (moneda === 'USD') {
+    const convertido = sonGastos ? gastoAuditoriaEnCLP(it) : null;
+    if (convertido !== null) {
+      totals.CLP += convertido;
+    } else if (moneda === 'USD') {
       totals.USD += num;
     } else {
       totals.CLP += num;
@@ -997,7 +1014,7 @@ function computeResumenFinanzas() {
   const totalGastos = sumMontosByMoneda(
     gastosOk,
     (it) => (isFinite(+it.montoAprobado) ? +it.montoAprobado : +it.monto),
-    'CLP'
+    'CLP', true
   );
 
   // ABONOS por moneda
@@ -1346,8 +1363,8 @@ function renderPrintActa() {
   // Separar por moneda:
   //  - USD se queda como USD
   //  - TODO lo demás (CLP, BRL, ARS, etc.) se trata como CLP (monto aprobado ya está en pesos)
-  const gastosUSD = gastosOk.filter(it => (it.moneda || '').toUpperCase() === 'USD');
-  const gastosCLP = gastosOk.filter(it => (it.moneda || '').toUpperCase() !== 'USD');
+  const gastosUSD = gastosOk.filter(it => (it.moneda || '').toUpperCase() === 'USD' && gastoAuditoriaEnCLP(it) === null);
+  const gastosCLP = gastosOk.filter(it => (it.moneda || '').toUpperCase() !== 'USD' || gastoAuditoriaEnCLP(it) !== null);
 
 
   const abonosCLP = state.abonos.filter(it => (it.moneda || 'CLP').toUpperCase() === 'CLP');
@@ -1357,7 +1374,7 @@ function renderPrintActa() {
   const totalAbonosUSD = abonosUSD.reduce((s, it) => s + (Number(it.monto) || 0), 0);
 
   const totalGastosCLP = gastosCLP.reduce(
-    (s, it) => s + (isFinite(+it.montoAprobado) ? +it.montoAprobado : +it.monto),
+    (s, it) => s + (gastoAuditoriaEnCLP(it) ?? (isFinite(+it.montoAprobado) ? +it.montoAprobado : +it.monto)),
     0
   );
   const totalGastosUSD = gastosUSD.reduce(
@@ -1469,10 +1486,11 @@ function renderPrintActa() {
     // Regla:
     //  - USD  -> se muestra en USD
     //  - Cualquier otra moneda (CLP, BRL, ARS, etc.) -> se muestra como CLP
-    const monMostrar   = esUSD ? 'USD' : 'CLP';
-    const montoMostrar = esUSD
-      ? moneyBy(montoBase, 'USD')
-      : moneyCLP(montoBase);
+    const convertido = gastoAuditoriaEnCLP(it);
+    const monMostrar = convertido !== null ? 'USD → CLP' : esUSD ? 'USD' : 'CLP';
+    const montoMostrar = convertido !== null
+      ? moneyBy(montoBase, 'USD') + ' → ' + moneyCLP(convertido)
+      : esUSD ? moneyBy(montoBase, 'USD') : moneyCLP(montoBase);
 
     return `
       <tr>
@@ -1845,14 +1863,22 @@ function wireUI() {
             : versionPago === 2 ? 'Proyección CLP antes de revisión de pago'
             : 'Monto aprobado histórico';
 
+          function conceptoSaldo(moneda, valor) {
+            if (valor > 0) return `Saldo ${moneda} a favor de Rai Trai`;
+            if (valor < 0) return `Saldo ${moneda} a favor del coordinador`;
+            return `Saldo ${moneda} sin diferencias`;
+          }
+
+          const saldoCLP = Number(saldos.CLP);
+          const saldoUSD = Number(saldos.USD);
           const detalle = versionPago === 2
-            ? `<p>Saldo USD (positivo a favor de Rai Trai): USD ${Number(saldos.USD).toLocaleString('es-CL')}</p>`
+            ? `<p>${conceptoSaldo('USD', saldoUSD)}: USD ${Math.abs(saldoUSD).toLocaleString('es-CL')}</p>`
             : `<p>Cargos de equipamiento: ${moneyCLP(equipo)}</p>`;
 
           return `<section>
             <h2>Resultado del cierre de auditoría</h2>
             <p>Líquido de boleta: ${moneyCLP(liquido)}</p>
-            <p>Saldo de rendición (positivo a favor de Rai Trai): ${moneyCLP(saldos.CLP)}</p>
+            <p>${conceptoSaldo('CLP', saldoCLP)}: ${moneyCLP(Math.abs(saldoCLP))}</p>
             ${detalle}
             <p><strong>${concepto}: ${moneyCLP(monto)}</strong></p>
           </section>`;
