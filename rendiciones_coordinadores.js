@@ -1863,14 +1863,22 @@ function wireUI() {
             : versionPago === 2 ? 'Proyección CLP antes de revisión de pago'
             : 'Monto aprobado histórico';
 
+          function conceptoSaldo(moneda, valor) {
+            if (valor > 0) return `Saldo ${moneda} a favor de Rai Trai`;
+            if (valor < 0) return `Saldo ${moneda} a favor del coordinador`;
+            return `Saldo ${moneda} sin diferencias`;
+          }
+
+          const saldoCLP = Number(saldos.CLP);
+          const saldoUSD = Number(saldos.USD);
           const detalle = versionPago === 2
-            ? `<p>Saldo USD (positivo a favor de Rai Trai): USD ${Number(saldos.USD).toLocaleString('es-CL')}</p>`
+            ? `<p>${conceptoSaldo('USD', saldoUSD)}: USD ${Math.abs(saldoUSD).toLocaleString('es-CL')}</p>`
             : `<p>Cargos de equipamiento: ${moneyCLP(equipo)}</p>`;
 
           return `<section>
             <h2>Resultado del cierre de auditoría</h2>
             <p>Líquido de boleta: ${moneyCLP(liquido)}</p>
-            <p>Saldo de rendición (positivo a favor de Rai Trai): ${moneyCLP(saldos.CLP)}</p>
+            <p>${conceptoSaldo('CLP', saldoCLP)}: ${moneyCLP(Math.abs(saldoCLP))}</p>
             ${detalle}
             <p><strong>${concepto}: ${moneyCLP(monto)}</strong></p>
           </section>`;
