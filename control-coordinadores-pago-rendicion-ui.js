@@ -1,4 +1,4 @@
-import {abrirCierreEquipamiento,montarCierreEquipamiento} from './control-coordinadores-equipamiento-cierre-ui.js?v=20261229-cierre-equipo-v2';
+import {abrirCierreEquipamiento} from './control-coordinadores-equipamiento-cierre-ui.js?v=20261229-cierre-equipo-v3';
 const clp = new Intl.NumberFormat('es-CL',{style:'currency',currency:'CLP'});
 const usd = new Intl.NumberFormat('es-CL',{minimumFractionDigits:2,maximumFractionDigits:2});
 const normalizar = texto => String(texto || '').normalize('NFD')
@@ -84,7 +84,7 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
     seccion.append(b);
     return b;
   }
-  async function cargar() {
+  async function cargar(borrador=null) {
     const turno = ++secuencia;
     if(urlActa)URL.revokeObjectURL(urlActa);
     urlActa='';
@@ -97,13 +97,7 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
       const {aprobado,beneficiario,actualizado,base,rendicionId,cierreEquipamiento} = await api('rendicionPagoConsultar',ids);
       if (turno !== secuencia || !dlg.open) return;
       const datos = {...ids,aprobadoEn:aprobado.aprobadoEn};
-      // El primer paso del pago es la custodia general, nunca la devolución por folio.
-      if(modo==='ejecutar'&&actualizado&&base?.equipoPendiente&&!base.historicoParcial){
-        seccion=bloque('Devolución de equipamiento');
-        await montarCierreEquipamiento({api,body:seccion,estadoMsg:aviso,coordinadorId:c.id,nombre:c.nombre,grupoId:ids.grupoId,
-          isOpen:()=>dlg.open&&turno===secuencia,onSaved:async()=>{if(dlg.open&&turno===secuencia){await cargar();void actualizar?.();}}});
-        return;
-      }
+      const recuperar=borrador?.grupoId===ids.grupoId&&borrador.aprobadoEn===aprobado.aprobadoEn?borrador:null;
       seccion=bloque('Acta de rendición');
       const actaSeccion=seccion;
       try{
@@ -220,6 +214,9 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
       const correo=campo('Correo del coordinador',beneficiario.correo,'email');
       const datosEditables=[banco,tipoCuenta,numeroCuenta,correo];
       const guardados=datosEditables.map(x=>x.value);
+      if(recuperar&&JSON.stringify(guardados)===JSON.stringify(recuperar.bancoOriginal)){
+        datosEditables.forEach((x,i)=>{x.value=recuperar.bancoEditado[i];});
+      }
       const datosModificados=()=>datosEditables.some((x,i)=>x.value!==guardados[i]);
       const guardar=boton('Guardar también en la ficha',async()=>{
         await api('rendicionPagoDatosGuardar',{...datos,banco:banco.value,tipoCuenta:tipoCuenta.value,
@@ -228,20 +225,47 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
         aviso.textContent='Datos bancarios guardados en la ficha del coordinador.';
       });
       guardar.disabled=true;
-      const anexo=bloque('Equipamiento del coordinador',true);
+      const anexo=bloque('Equipamiento del coordinador');
       seccion=anexo;
       const estadoEquipo=cierreEquipamiento?.estado;
-      linea(estadoEquipo==='todo'?'Devolución completa confirmada':estadoEquipo==='continua'?'Equipamiento en continuidad':estadoEquipo==='faltantes'?'Revisión con excepciones':'Pendiente de confirmar devolución o continuidad');
-      if(base.equipoPendiente)linea('Confirma el cierre general para continuar. No necesitas revisar una firma por cada viaje.');
-      if(estadoEquipo==='todo'&&!base.historicoParcial)linea('Todos los viajes regularizados · 0 implementos pendientes. No se requieren devoluciones individuales.');
-      for(const item of estadoEquipo==='todo'||base.historicoParcial?[]:(cierreEquipamiento?.filas||[])){
-        if(item.bloqueada||item.estado==='devuelto'||item.estado==='condonado')continue;
-        const resolucion=item.bloqueada?item.situacionPago:item.grupoCargo===ids.grupoId?'Descontar en este pago':item.grupoCargo?'Asignado a otro pago':'Pendiente · sin descuento';
-        linea(item.articulo+' · '+item.cantidad+' · '+clp.format(item.precio)+' por unidad · '+resolucion);
+      const porRevisar=base.equipoPendiente&&!base.historicoParcial;
+      const estadoTexto=base.historicoParcial?'Cargos del pago parcialmente confirmado':porRevisar
+        ?(cierreEquipamiento?.version?'Revisión de equipamiento por actualizar':'Sin revisión de devolución')
+        :estadoEquipo==='todo'?'Devolución completa':estadoEquipo==='continua'?'Equipamiento en continuidad':estadoEquipo==='faltantes'?'Existen excepciones de equipamiento':'Custodia revisada';
+      const etiqueta=linea(estadoTexto);
+      etiqueta.className='pill '+(porRevisar?'warn':estadoEquipo==='todo'?'ok':'');
+      if(porRevisar)linea('Puedes revisar todos los datos de este pago. Antes de ejecutar o guardar el pago, confirma la devolución aquí mismo.');
+      if(!porRevisar&&estadoEquipo==='todo'&&!base.historicoParcial)linea('Sin implementos pendientes. No se requieren devoluciones individuales.');
+      const excepciones=base.historicoParcial
+        ?(base.cargosEquipamiento||[])
+        :(cierreEquipamiento?.filas||[]).filter(x=>!x.bloqueada&&['pendiente','descontar'].includes(x.estado));
+      if(excepciones.length&&(estadoEquipo!=='todo'||base.historicoParcial)){
+        const tabla=document.createElement('table');
+        tabla.style.cssText='width:100%;border-collapse:collapse;font-size:inherit';
+        const tr=(valores,head=false)=>{
+          const fila=document.createElement('tr');
+          for(const [i,v]of valores.entries()){const celda=document.createElement(head?'th':'td');celda.textContent=v;celda.style.cssText='padding:6px 4px;text-align:'+(i===2?'right':'left')+';vertical-align:top';fila.append(celda);}
+          return fila;
+        };
+        const thead=document.createElement('thead'),tbody=document.createElement('tbody');
+        thead.append(tr(['Implemento','Resolución','Descuento'],true));tabla.append(thead,tbody);
+        for(const item of excepciones){
+          const aplicar=base.historicoParcial||item.estado==='descontar'&&item.grupoCargo===ids.grupoId;
+          const resolucion=base.historicoParcial?'Registrado':aplicar?'Descontar en este pago':item.grupoCargo?'Asignado a otro pago':'Mantener pendiente';
+          tbody.append(tr([item.articulo+' · '+item.cantidad,resolucion,clp.format(aplicar?item.precio*item.cantidad:0)]));
+        }
+        anexo.append(tabla);
       }
-      linea('Descuento de equipamiento en este pago: '+clp.format(base.equipo));
+      linea((porRevisar?'Descuento de equipamiento previsto · por confirmar: ':'Descuento de equipamiento en este pago: ')+clp.format(base.equipo));
       if(base.historicoParcial)linea('Pago parcialmente confirmado: se conservan las cifras del registro anterior.');
-      if(!base.historicoParcial)boton('Revisar devolución / editar implementos',()=>{if((datosModificados()||JSON.stringify(valoresAjustes())!==JSON.stringify(ajustesGuardados))&&!confirm('Al guardar el equipamiento se recargará la configuración del pago. Los cambios manuales sin guardar se perderán. ¿Continuar?'))return;return abrirCierreEquipamiento({api,modal,coordinadorId:c.id,nombre:c.nombre,grupoId:ids.grupoId,onSaved:async()=>{await cargar();void actualizar?.();}});});
+      const editarCustodia=()=>abrirCierreEquipamiento({
+          api,modal,coordinadorId:c.id,nombre:c.nombre,grupoId:ids.grupoId,
+          onSaved:async()=>{if(!dlg.open||turno!==secuencia)return;const borradorActual=capturarBorrador();await cargar(borradorActual);void actualizar?.();}
+        });
+      if(!base.historicoParcial){
+        const editarEquipo=boton(porRevisar?'Configurar devolución':'Editar equipamiento y descuentos',editarCustodia);
+        if(porRevisar)editarEquipo.classList.add('primary');
+      }
       if(abrirEquipamiento){const historial=document.createElement('details'),sum=document.createElement('summary');sum.textContent='Historial de anexos y Bodega';historial.append(sum);seccion.append(historial);const anterior=seccion;seccion=historial;boton('Consultar historial',async()=>{dlg.close();abrirEquipamiento();});seccion=anterior;}
       seccion=bloque('Ajustes manuales del pago');
       linea('No modifican los gastos ni la boleta archivada. Registra motivo y monto en CLP; si corresponde cambiar honorarios brutos, corrige la boleta antes de pagar.');
@@ -260,7 +284,7 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
         for(const n of [tipo,monto,motivo])n.addEventListener('input',previsualizar);
         if(bloqueoParcial)for(const n of [tipo,monto,motivo,quitar])n.disabled=true;
       }
-      for(const x of ajustesGuardados)agregarAjuste(x);
+      for(const x of (recuperar?.ajustes||ajustesGuardados))agregarAjuste(x);
       const agregarBoton=boton('Agregar ajuste manual',async()=>{if(ajustes.length>=30)throw new Error('Máximo 30 ajustes.');agregarAjuste();previsualizar();});
       agregarBoton.disabled=bloqueoParcial;
       const valoresAjustes=()=>ajustes.map(x=>({tipo:x.tipo.value,monto:Number(x.monto.value),motivo:x.motivo.value.trim()}));
@@ -286,6 +310,21 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
       });
       const descargar=boton('Ejecutar pago · exportar XLS',()=>exportar(payload()));
       const referencia=campo('Referencia del cierre sin transferencia');
+      if(recuperar&&!base.historicoParcial){
+        if(recibidoUSD&&recuperar.recibidoUSD!==null)recibidoUSD.value=recuperar.recibidoUSD;
+        if(tipoCambioUSD&&recuperar.tipoCambioUSD!==null)tipoCambioUSD.value=recuperar.tipoCambioUSD;
+        if(JSON.stringify(guardados)===JSON.stringify(recuperar.bancoOriginal))codigo.value=recuperar.codigo;
+        referencia.value=recuperar.referencia;
+      }
+      function capturarBorrador(){
+        return {grupoId:ids.grupoId,aprobadoEn:aprobado.aprobadoEn,bancoOriginal:guardados.slice(),
+          bancoEditado:datosEditables.map(x=>x.value),ajustes:valoresAjustes(),
+          recibidoUSD:recibidoUSD?.value??null,tipoCambioUSD:tipoCambioUSD?.value??null,codigo:codigo.value,referencia:referencia.value};
+      }
+      if(porRevisar){
+        linea('Para habilitar el pago, confirma el estado del equipamiento. No es necesario salir de esta ventana.');
+        boton('Configurar devolución ahora',editarCustodia);
+      }
       const botonCero=boton('Confirmar cierre sin transferencia',async()=>{
         if(!confirm('¿Confirmas el cierre sin transferencia?'))return;
         await api('rendicionPagoRegistrar',{...datos,...payload(),referencia:referencia.value});
@@ -315,7 +354,7 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
         total.textContent=sucio?'Guarda los cambios de la ficha para continuar.':!valido||!autorizado||!ajustesValidos?'Total pendiente de revisión':
           (base.anticiposHonorarios?'Anticipos ya pagados: '+clp.format(base.anticiposHonorarios)+' · ':'')+
           (adicionales||descuentosManuales?'Adicionales: '+clp.format(adicionales)+' · Descuentos manuales: '+clp.format(descuentosManuales)+' · ':'')+
-          'Honorarios: '+clp.format(honorarios)+' · Reembolso: '+clp.format(reembolso)+' · Total: '+clp.format(netoPrevisto)+
+          'Honorarios: '+clp.format(honorarios)+' · Reembolso: '+clp.format(reembolso)+' · '+(porRevisar?'Total previsto':'Total')+': '+clp.format(netoPrevisto)+
           (saldoHonorarios<0?' · Saldo por regularizar: '+clp.format(-saldoHonorarios):'');
         const bloqueado=sucio||!valido||!autorizado||!ajustesValidos||base.equipoPendiente||!urlActa||(!base.historicoParcial&&base.equipo>0&&saldoHonorarios<0);
         guardar.disabled=!sucio;
