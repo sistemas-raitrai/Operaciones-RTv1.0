@@ -18,9 +18,9 @@ const arr=v=>Array.isArray(v)?v:Object.values(v||{}), uniq=v=>[...new Set(v.filt
 const names={viaje:'Evaluación general del viaje',coordinador:'Coordinadores',hotel:'Hoteles',actividad:'Actividades',transporte:'Transportes y aerolíneas',medica:'Asistencia médica',otros:'Otros'};
 const commentNames={positivos:'Lo mejor del viaje',mejoras:'Oportunidades de mejora',generales:'Comentario general',medica:'Asistencia médica'};
 const DIM={activity:'actividad',coordinator:'coordinador',hotel:'hotel',transport:'transporte',provider:'actividad',medical:'medica'};
-const filterIds=['year','destination','coordinator','group','hotel','activity','provider'];
+const filterIds=['year','destination','coordinator','vendor','group','hotel','activity','provider'];
 const defaultPolicy={enabled:false,mode:'percent',rules:[{threshold:0,penalty:0},{threshold:10,penalty:10},{threshold:20,penalty:20},{threshold:30,penalty:40},{threshold:40,penalty:50}],categories:['viaje']};
-const state={groups:[],surveys:[],catalog:[],data:[],adjustments:{},policy:{revision:0,policy:defaultPolicy},adjustReady:false,failed:[],tab:'overview',detail:'actividad',reports:[],chart:null,overviewChart:null,chartData:null,commentLimit:100,loading:false,geoCatalog:{activities:[],hotels:[]},geoWarnings:[],sorts:{},hotelMode:'compare',identities:{revision:0,aliases:[]}};
+const state={groups:[],surveys:[],catalog:[],data:[],adjustments:{},policy:{revision:0,policy:defaultPolicy},adjustReady:false,failed:[],tab:'overview',detail:'actividad',reports:[],chart:null,overviewChart:null,chartData:null,commentLimit:100,loading:false,geoCatalog:{activities:[],hotels:[]},geoWarnings:[],sorts:{},hotelMode:'compare',identities:{revision:0,aliases:[]},people:{},peopleWarning:''};
 const fmt=(x,d=2)=>Number.isFinite(x)?x.toLocaleString('es-CL',{minimumFractionDigits:d,maximumFractionDigits:d}):'—';
 const pct=x=>Number.isFinite(x)?fmt(x,1)+'%':'—';
 const iso=v=>{try{if(!v)return '';if(typeof v==='string')return v.slice(0,10);return (v.toDate?v.toDate():new Date(v)).toISOString().slice(0,10);}catch{return '';}};
@@ -41,6 +41,34 @@ async function api(url,body){const user=auth.currentUser;if(!user)throw Error('I
 const adjustApi=body=>api(URLS.ajustes,body);
 function setOptions(id,values,keep=true){const el=$(id),old=keep?choices(id):[];const options=[...new Map(values.map(v=>typeof v==='string'?[v,v]:v)).entries()].filter(([v])=>v).sort((a,b)=>String(a[1]).localeCompare(String(b[1]),'es',{numeric:true}));el.replaceChildren(...options.map(([value,label])=>new Option(upper(label),value,false,old.includes(value))));}
 function getSurveyGroups(e){const ids=uniq([e.grupoDocId,...arr(e.grupoDocIds)].map(str));return state.groups.filter(g=>ids.includes(g.id));}
+function personNames(values){const result=new Map();for(const v of values.flat(Infinity)){const value=str(v);if(value&&!result.has(identityKey(value)))result.set(identityKey(value),upper(value));}return [...result.values()].sort((a,b)=>a.localeCompare(b,'es'));}
+const noVendor='SIN INFORMAR';
+function vendorNames(d){const ids=d.groups?.length?d.groups:[d.id];const found=ids.flatMap(id=>state.people[id]?.vendedores||[state.peopleWarning?'NO DISPONIBLE':noVendor]);return personNames(found.map(name=>canonicalIdentity('vendedor',name)));}
+function coordinatorNames(d){
+  const saved=arr(d.services?.coordinador).map(a=>canonicalIdentity('coordinador',serviceName(a))).filter(Boolean);
+  // Preferir la identidad consolidada de la encuesta histórica.
+  const ids=d.groups?.length?d.groups:[d.id];return personNames(saved.length?saved:ids.flatMap(id=>state.people[id]?.coordinadores||[]));
+}
+const vendorLabel=d=>vendorNames(d).join(' / ')||noVendor;
+const coordinatorLabel=d=>coordinatorNames(d).join(' / ')||'SIN INFORMAR';
+async function loadGroupPeople(selected){
+  state.people={};state.peopleWarning='';
+  const ids=uniq([...state.groups.filter(g=>match('year',[str(g.anoViaje)])).map(g=>g.id),...selected.flatMap(e=>[e.grupoDocId,...arr(e.grupoDocIds)])].map(str));
+  for(let i=0;i<ids.length;i+=250){
+    try{const r=await adjustApi({action:'groupPeople',ids:ids.slice(i,i+250)});Object.assign(state.people,r.data||{});}
+    catch(e){state.peopleWarning='No se pudieron consultar todos los vendedores. '+e.message;}
+  }
+}
+function initVendorControls(){
+  const coord=$('coordinator');
+  if(!$('resultadosEncuestasRoot').querySelector('#vendor')){
+    const wrapper=document.createElement('div'),label=document.createElement('label'),select=document.createElement('select');
+    label.htmlFor='vendor';label.textContent='Vendedor';select.id='vendor';select.multiple=true;select.size=coord.size||5;
+    wrapper.append(label,select);coord.closest('div').after(wrapper);
+  }
+  const chart=$('chartDim');
+  if(![...chart.options].some(o=>o.value==='vendor'))chart.add(new Option('Vendedor (evaluación del viaje)','vendor'));
+}
 function getYear(e){return str(e.anoViaje||getSurveyGroups(e)[0]?.anoViaje||iso(e.fechaInicio).slice(0,4));}
 const SOUTH='SUR DE CHILE',BAR='BARILOCHE',MIX='SUR DE CHILE Y BARILOCHE',UNKNOWN='SIN CLASIFICAR';
 function canonicalDest(v){const t=norm(v),south=/\bsur (?:de )?chile\b/.test(t),bar=/\bbari(?:l)?oche\b/.test(t);return south&&bar?MIX:south?SOUTH:bar?BAR:upper(str(v))||'SIN DESTINO';}
@@ -94,14 +122,14 @@ async function load(){
   if(state.loading)return;busy(true);state.failed=[];state.data=[];let done=0;
   try{
     state.identities=(await adjustApi({action:'identities'})).data;
-    const selected=state.catalog.filter(e=>match('year',[getYear(e)]));status('Cargando '+selected.length+' encuestas...');
+    const selected=state.catalog.filter(e=>match('year',[getYear(e)]));status('Consultando vendedores de los grupos...');await loadGroupPeople(selected);status('Cargando '+selected.length+' encuestas...');
     // Gestión existente devuelve resultados agregados y seguimiento. Concurrencia acotada.
     let cursor=0;const workers=Array.from({length:Math.min(6,selected.length)},async()=>{while(cursor<selected.length){const e=selected[cursor++];try{const g=await api(URLS.gestion,{encuestaId:e.id,resultadosIdentidades:true});state.data.push(normalizeSurvey({...e,...g.encuesta,id:e.id},g));}catch(err){state.failed.push({id:e.id,name:meta(e).groupLabel,error:err.message});}finally{status('Cargando encuestas: '+(++done)+' / '+selected.length);}}});
     await Promise.all(workers);
     state.data.sort((a,b)=>a.groupLabel.localeCompare(b.groupLabel,'es'));
     const adjError=await loadAdjust(state.data.map(x=>x.id));refreshFilters();render();
     const errors=state.failed.map(x=>x.name+': '+x.error);
-    status((state.failed.length?'CARGA PARCIAL. ':'')+state.data.length+' encuestas cargadas. '+(adjError?'Ajustes no disponibles: '+adjError+'. Solo resultados originales. ':'')+(errors.length?'No se cargaron: '+errors.join(' | '):'')+(state.geoWarnings.length?' '+state.geoWarnings.join(' | '):''),!!(errors.length||adjError||state.geoWarnings.length));
+    status((state.failed.length?'CARGA PARCIAL. ':'')+state.data.length+' encuestas cargadas. '+(adjError?'Ajustes no disponibles: '+adjError+'. Solo resultados originales. ':'')+(errors.length?'No se cargaron: '+errors.join(' | '):'')+(state.geoWarnings.length?' '+state.geoWarnings.join(' | '):'')+(state.peopleWarning?' '+state.peopleWarning:''),!!(errors.length||adjError||state.geoWarnings.length||state.peopleWarning));
   }catch(e){state.data=[];refreshFilters();render();status(e.message,true);}finally{busy(false);}
 }
 function normalizeSurvey(e,g){
@@ -148,7 +176,7 @@ function penalty(d,cat){
 function dimensions(d,mode=$('view').value){
   const rows=correctionRows(d,mode);
   const services=(cat)=>uniq([...rows.filter(r=>r.category===cat).map(r=>r.name),...arr(d.services[cat]).filter(a=>cat!=='actividad'||!rows.some(r=>r.q==='actividad:'+a.id)&&!d.rows.some(r=>r.q==='actividad:'+a.id)).map(a=>canonicalIdentity(cat,serviceName(a)))].map(upper));
-  return {year:[d.year],destination:uniq([...destParts(d.dest),...rows.map(r=>r.destination)]),group:d.groups.length?d.groups:[d.id],coordinator:services('coordinador'),hotel:services('hotel'),activity:services('actividad'),provider:uniq([...rows.map(r=>r.provider),...arr(d.services.actividad).filter(a=>!d.rows.some(r=>r.q==='actividad:'+a.id)).map(a=>canonicalIdentity('proveedor',providerName(a.proveedor)))].map(upper))};
+  return {year:[d.year],destination:uniq([...destParts(d.dest),...rows.map(r=>r.destination)]),group:d.groups.length?d.groups:[d.id],coordinator:services('coordinador'),vendor:vendorNames(d),hotel:services('hotel'),activity:services('actividad'),provider:uniq([...rows.map(r=>r.provider),...arr(d.services.actividad).filter(a=>!d.rows.some(r=>r.q==='actividad:'+a.id)).map(a=>canonicalIdentity('proveedor',providerName(a.proveedor)))].map(upper))};
 }
 function eligible(d,except){const dims=dimensions(d);return filterIds.every(id=>id==='year'||id===except||match(id,dims[id]))&&(!$('from').value||d.date&&d.date>=$('from').value)&&(!$('to').value||d.date&&d.date<=$('to').value);}
 function refreshFilters(){
@@ -215,7 +243,7 @@ const finiteRound=(v,d=3)=>Number.isFinite(v)?+v.toFixed(d):'';
 const ratingRows=rs=>rs.map((r,i)=>[i&&Math.abs(r.score-rs[i-1].score)<1e-9?rs.findIndex(x=>Math.abs(x.score-r.score)<1e-9)+1:i+1,r.name,r.groups,r.total,finiteRound(r.score),finiteRound(r.original),finiteRound(r.score),finiteRound(r.score*20,2),finiteRound(r.satisfaction,1),finiteRound(r.neutral,1),finiteRound(r.negative,1),...r.dist]);
 function snapshot(title,headers,rows,chart=null,sortKey=null,kpis=null){return {title:upper(title),headers:headers.map(upper),rows:rows.map(r=>r.map(upper)),filters:filterText(),chart,sortKey,kpis};}
 function freezeSnapshot(s){return {...s,rows:ordered(s.rows,s.sortKey).map(r=>[...r]),sortKey:null};}
-function filterText(){const labels={year:'AÑO',destination:'DESTINO',coordinator:'COORDINADOR',group:'GRUPO',hotel:'HOTEL',activity:'ACTIVIDAD',provider:'PROVEEDOR'};
+function filterText(){const labels={year:'AÑO',destination:'DESTINO',coordinator:'COORDINADOR',vendor:'VENDEDOR',group:'GRUPO',hotel:'HOTEL',activity:'ACTIVIDAD',provider:'PROVEEDOR'};
   return [...filterIds.filter(id=>choices(id).length).map(id=>labels[id]+': '+choices(id).map(v=>[...$(id).options].find(o=>o.value===v)?.text||v).join(', ')),
     'PASAJEROS: '+$('segment').selectedOptions[0].text,'ALCANCE: '+$('scope').selectedOptions[0].text,'RESULTADOS: '+$('view').selectedOptions[0].text,
     $('from').value?'DESDE: '+$('from').value:'',$('to').value?'HASTA: '+$('to').value:'',state.failed.length?'CARGA PARCIAL: '+state.failed.length+' ENCUESTAS NO DISPONIBLES':''].filter(Boolean).map(upper).join(' | ');
@@ -233,7 +261,13 @@ function renderOverview(ds){
   state.overviewChart?.destroy();if(window.Chart)state.overviewChart=new Chart($('overviewChart'),{type:'bar',data:{labels:cat.map(x=>x.name),datasets:[{label:'PUNTAJE /100',data:cat.map(x=>Number.isFinite(x.score)?x.score*20:null),backgroundColor:'#12648e'}]},options:{responsive:true,maintainAspectRatio:false,indexAxis:'y',scales:{x:{min:0,max:100}},plugins:{legend:{display:false}},animation:false}});
   bindExport('overview',snapshot('RESUMEN DE RESULTADOS',ratingHeaders,rows,null,'overview',cards));
 }
-function detailRows(ds,dim){const rs=facts(ds);if(dim==='destination'||dim==='group'||dim==='year')return grouped(rs.filter(r=>r.category==='viaje'),r=>dim==='destination'?r.d.dest:dim==='year'?r.d.year:r.d.groupLabel);
+function detailRows(ds,dim){const rs=facts(ds);
+  if(dim==='group'){
+    const byId=new Map();for(const r of rs.filter(r=>r.category==='viaje')){if(!byId.has(r.d.id))byId.set(r.d.id,[]);byId.get(r.d.id).push(r);}
+    return [...byId.values()].map(rows=>{const d=rows[0].d;return {name:upper(d.groupLabel),...aggregate(rows),groups:new Set(d.groups).size,coordinator:coordinatorLabel(d),vendor:vendorLabel(d)};}).sort((a,b)=>b.score-a.score||a.name.localeCompare(b.name,'es'));
+  }
+  if(dim==='vendor')return grouped(rs.filter(r=>r.category==='viaje'),r=>vendorLabel(r.d));
+  if(dim==='destination'||dim==='year')return grouped(rs.filter(r=>r.category==='viaje'),r=>dim==='destination'?r.d.dest:r.d.year);
   return grouped(rs.filter(r=>r.category===DIM[dim]),r=>dim==='provider'?(r.provider||'SIN PROVEEDOR IDENTIFICADO')+' · '+r.destination:['activity','hotel'].includes(dim)?r.name+' · '+r.destination:r.name);
 }
 function hotelCompare(rs){
@@ -245,8 +279,11 @@ function hotelCompare(rs){
   return {headers,rows};
 }
 function renderDetail(ds){
-  const dim=state.detail, heading=({destination:'DESTINOS',group:'GRUPOS',year:'AÑOS',hotel:'HOTELES',coordinator:'COORDINADORES',activity:'ACTIVIDADES',provider:'PROVEEDORES',transport:'TRANSPORTES',medical:'ASISTENCIA MÉDICA'})[dim];
-  let headers=ratingHeaders,rows=ratingRows(detailRows(ds,dim)),extra='',controls='',key='detail-'+dim;
+  const dim=state.detail, heading=({destination:'DESTINOS',group:'GRUPOS',year:'AÑOS',hotel:'HOTELES',coordinator:'COORDINADORES',vendor:'VENDEDORES',activity:'ACTIVIDADES',provider:'PROVEEDORES',transport:'TRANSPORTES',medical:'ASISTENCIA MÉDICA'})[dim];
+  const data=detailRows(ds,dim);
+  let headers=ratingHeaders,rows=ratingRows(data),extra='',controls='',key='detail-'+dim;
+  if(dim==='group'){headers=[...ratingHeaders.slice(0,2),'COORDINADOR','VENDEDOR',...ratingHeaders.slice(2)];headers[1]='GRUPO';rows=rows.map((r,i)=>[...r.slice(0,2),data[i].coordinator,data[i].vendor,...r.slice(2)]);}
+  if(dim==='vendor'){headers=[...ratingHeaders];headers[1]='VENDEDOR';extra='<p class="muted">Evaluación general de los viajes asociados a cada vendedor; no es una evaluación directa de su desempeño. Las encuestas con diferentes vendedores se muestran en una fila conjunta.</p>';}
   if(dim==='medical'){const seg=$('segment').value, blocks=ds.map(d=>seg==='general'?d.medical:d.medical?.segmentos?.[seg]).filter(Boolean),used=blocks.reduce((s,x)=>s+n(x.utilizaron),0),evaluated=blocks.reduce((s,x)=>s+n(x.evaluaron),0);extra='<div class="kpis">'+kpi('UTILIZARON ASISTENCIA',blocks.length?used:'—')+kpi('EVALUARON ASISTENCIA',blocks.length?evaluated:'—')+'</div>';}
   if(dim==='hotel'){
     const hr=facts(ds).filter(r=>r.category==='hotel');key+='-'+state.hotelMode;
@@ -266,11 +303,11 @@ function renderDetail(ds){
   }
 }
 function renderTracking(ds){
-  const headers=['Grupo / encuesta','Habilitados','Respondieron','Pendientes','Avance %','Históricas','Penalización de viaje'];
-  const rows=ds.map(d=>{const s=participantStats(d);return [d.groupLabel+(d.shared?' (compartida)':''),s?.total??'',s?.responded??'',s?.pending??'',s?.total?+(100*s.responded/s.total).toFixed(1):'',d.historical,state.adjustReady?penalty(d,'viaje'):''];});
+  const headers=['Grupo / encuesta','Coordinador','Vendedor','Habilitados','Respondieron','Pendientes','Avance %','Históricas','Penalización de viaje'];
+  const rows=ds.map(d=>{const s=participantStats(d);return [d.groupLabel+(d.shared?' (compartida)':''),coordinatorLabel(d),vendorLabel(d),s?.total??'',s?.responded??'',s?.pending??'',s?.total?+(100*s.responded/s.total).toFixed(1):'',d.historical,state.adjustReady?penalty(d,'viaje'):''];});
   $('tracking').innerHTML='<div class="panel"><h2>Seguimiento por grupo</h2><p class="muted">Las encuestas compartidas se muestran una vez. Las respuestas históricas de pasajeros dados de baja no se suman a la participación vigente.</p>'+exportButtons('tracking')+'<div class="toolbar"><button id="syncAll" class="primary">Sincronizar nóminas seleccionadas ('+ds.length+')</button></div><div class="table-wrap"><table data-sort-id="tracking"><thead><tr>'+headers.map(h=>'<th>'+esc(upper(h))+'</th>').join('')+'<th>Acciones</th></tr></thead><tbody>'+rows.map((r,i)=>'<tr>'+r.map(c=>'<td data-sort-value="'+esc(c)+'" data-sort-number="'+(typeof c==='number'?'1':'0')+'">'+esc(upper(c))+'</td>').join('')+'<td><button type="button" data-rt-survey-open="'+esc(ds[i].id)+'">Ver / configurar</button> <button type="button" data-rt-survey-sync="'+esc(ds[i].id)+'">Actualizar nómina</button></td></tr>').join('')+'</tbody></table></div></div>';
-  const noSurvey=state.groups.filter(g=>match('year',[str(g.anoViaje)])&&match('destination',destParts(destination(g)))&&match('group',[g.id])&&(!$( 'from').value||iso(g.fechaInicio)>=$( 'from').value)&&(!$( 'to').value||iso(g.fechaInicio)<=$( 'to').value)&&!state.catalog.some(e=>uniq([e.grupoDocId,...arr(e.grupoDocIds)].map(str)).includes(g.id)));
-  if(noSurvey.length&&!['coordinator','hotel','activity','provider'].some(id=>choices(id).length))$('tracking').insertAdjacentHTML('beforeend','<div class="panel"><h2>Grupos sin encuesta vigente ('+noSurvey.length+')</h2><p class="muted">No se suman a los totales de participación porque no tienen nómina de encuesta habilitada.</p>'+table(['Grupo','Año','Destino'],noSurvey.map(g=>[title(g),g.anoViaje,destination(g)]))+'</div>');
+  const noSurvey=state.groups.filter(g=>match('year',[str(g.anoViaje)])&&match('destination',destParts(destination(g)))&&match('group',[g.id])&&match('vendor',vendorNames({id:g.id,groups:[g.id]}))&&(!$( 'from').value||iso(g.fechaInicio)>=$( 'from').value)&&(!$( 'to').value||iso(g.fechaInicio)<=$( 'to').value)&&!state.catalog.some(e=>uniq([e.grupoDocId,...arr(e.grupoDocIds)].map(str)).includes(g.id)));
+  if(noSurvey.length&&!['coordinator','hotel','activity','provider'].some(id=>choices(id).length))$('tracking').insertAdjacentHTML('beforeend','<div class="panel"><h2>Grupos sin encuesta vigente ('+noSurvey.length+')</h2><p class="muted">No se suman a los totales de participación porque no tienen nómina de encuesta habilitada.</p>'+table(['Grupo','Coordinador','Vendedor','Año','Destino'],noSurvey.map(g=>[title(g),coordinatorLabel({id:g.id,groups:[g.id]}),vendorLabel({id:g.id,groups:[g.id]}),g.anoViaje,destination(g)]))+'</div>');
   bindExport('tracking',snapshot('SEGUIMIENTO DE PARTICIPACIÓN',headers,rows,null,'tracking'));
   $('syncAll').onclick=()=>sync(ds.map(d=>d.id));
 }
@@ -331,7 +368,7 @@ function bindTrackingActions(){
 function openGroup(id){
   const d=state.data.find(x=>str(x.id)===str(id));if(!d)throw Error('No se encontró la encuesta seleccionada. Actualiza los datos.');const a=adjustment(d),s=participantStats(d,'general');
   const activities=d.rows.filter(r=>r.category==='actividad');
-  modal('<h2>'+esc(d.groupLabel)+'</h2><p>'+esc(d.dest)+' · '+esc(d.year)+(d.shared?' · Encuesta compartida':'')+'</p><div class="kpis">'+kpi('Habilitados',s?.total??'—')+kpi('Respondieron',s?.responded??'—')+kpi('Pendientes',s?.pending??'—')+kpi('Penalización viaje',state.adjustReady?pct(penalty(d,'viaje')):'—')+'</div><div class="toolbar"><button id="modalSync">Actualizar nómina (conservar respuestas)</button><button id="override" '+(!state.adjustReady?'disabled':'')+'>Excepción de ponderación</button><button id="history" '+(!state.adjustReady?'disabled':'')+'>Historial</button></div><h3>Participantes</h3><p class="muted">Solo seguimiento; no se vincula con notas ni comentarios.</p><div class="toolbar"><input id="participantSearch" placeholder="Buscar nombre"><select id="participantStatus"><option value="">Todos</option><option value="yes">Respondieron</option><option value="no">Pendientes</option></select></div><div id="participantsTable"></div><h3>Correcciones de actividades</h3><p class="muted">Se conservan los resultados originales. La transferencia se aplica a la encuesta completa, incluidas encuestas compartidas.</p><div class="table-wrap"><table><thead><tr><th>Actividad original</th><th>Evaluaciones</th><th>Nota</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>'+activities.map(r=>{const x=counts(r.raw,'general'),c=a.corrections?.[r.q];return '<tr><td>'+esc(r.name)+'</td><td>'+esc(x?.total??'—')+'</td><td>'+fmt(x?.total?x.sum/x.total:NaN)+'</td><td>'+esc(c?.action==='annul'?'Anulada':c?.action==='transfer'?'Transferida a '+c.target.nombre:'Vigente')+'</td><td><button data-annul="'+esc(r.q)+'" '+(!state.adjustReady?'disabled':'')+'>ANULAR ACTIVIDAD</button> <button data-transfer="'+esc(r.q)+'" '+(!state.adjustReady?'disabled':'')+'>TRANSFERIR EVALUACIÓN</button> '+(c?'<button data-restore="'+esc(r.q)+'">Restaurar</button>':'')+'</td></tr>';}).join('')+'</tbody></table></div>');
+  modal('<h2>'+esc(d.groupLabel)+'</h2><p>'+esc(d.dest)+' · '+esc(d.year)+(d.shared?' · Encuesta compartida':'')+'</p><p><strong>COORDINADOR:</strong> '+esc(coordinatorLabel(d))+' · <strong>VENDEDOR:</strong> '+esc(vendorLabel(d))+'</p><div class="kpis">'+kpi('Habilitados',s?.total??'—')+kpi('Respondieron',s?.responded??'—')+kpi('Pendientes',s?.pending??'—')+kpi('Penalización viaje',state.adjustReady?pct(penalty(d,'viaje')):'—')+'</div><div class="toolbar"><button id="modalSync">Actualizar nómina (conservar respuestas)</button><button id="override" '+(!state.adjustReady?'disabled':'')+'>Excepción de ponderación</button><button id="history" '+(!state.adjustReady?'disabled':'')+'>Historial</button></div><h3>Participantes</h3><p class="muted">Solo seguimiento; no se vincula con notas ni comentarios.</p><div class="toolbar"><input id="participantSearch" placeholder="Buscar nombre"><select id="participantStatus"><option value="">Todos</option><option value="yes">Respondieron</option><option value="no">Pendientes</option></select></div><div id="participantsTable"></div><h3>Correcciones de actividades</h3><p class="muted">Se conservan los resultados originales. La transferencia se aplica a la encuesta completa, incluidas encuestas compartidas.</p><div class="table-wrap"><table><thead><tr><th>Actividad original</th><th>Evaluaciones</th><th>Nota</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>'+activities.map(r=>{const x=counts(r.raw,'general'),c=a.corrections?.[r.q];return '<tr><td>'+esc(r.name)+'</td><td>'+esc(x?.total??'—')+'</td><td>'+fmt(x?.total?x.sum/x.total:NaN)+'</td><td>'+esc(c?.action==='annul'?'Anulada':c?.action==='transfer'?'Transferida a '+c.target.nombre:'Vigente')+'</td><td><button data-annul="'+esc(r.q)+'" '+(!state.adjustReady?'disabled':'')+'>ANULAR ACTIVIDAD</button> <button data-transfer="'+esc(r.q)+'" '+(!state.adjustReady?'disabled':'')+'>TRANSFERIR EVALUACIÓN</button> '+(c?'<button data-restore="'+esc(r.q)+'">Restaurar</button>':'')+'</td></tr>';}).join('')+'</tbody></table></div>');
   if(d.dest===MIX){
     const rows=correctionRows(d,'corrected').filter(r=>['actividad','hotel'].includes(r.category));
     $('modalBody').insertAdjacentHTML('beforeend','<h3>DESTINO DE CADA SERVICIO</h3><div class="table-wrap"><table><thead><tr><th>SERVICIO</th><th>TIPO</th><th>DESTINO REAL</th><th>ACCIONES</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+esc(upper(r.name))+'</td><td>'+esc(upper(r.category))+'</td><td>'+esc(r.destination)+'</td><td><button data-location="'+esc(r.q)+'" '+(!state.adjustReady?'disabled':'')+'>CAMBIAR DESTINO</button></td></tr>').join('')+'</tbody></table></div>');
@@ -383,13 +420,13 @@ function allComments(ds){const segment=$('segment').value;return ds.flatMap(d=>{
   for(const s of medBlocks){const block=s==='general'?d.medical:d.medical.segmentos?.[s]||{};for(const value of arr(block.comentarios)){const text=typeof value==='string'?value:str(value?.comentario||value?.texto);if(text.trim())output.push({text,type:'medica',segment:s,d});}}
   return output;
 });}
-function commentRows(ds){const q=$('search').value.trim(),type=$('commentType').value,mode=$('searchMode').value;return allComments(ds).filter(c=>(!type||c.type===type)&&(!q||(mode==='exact'?c.text.toLocaleLowerCase('es').includes(q.toLocaleLowerCase('es')):broad(q,c.text+' '+c.d.groupLabel+' '+c.d.dest+' '+dimensions(c.d).coordinator.join(' ')))));}
-const commentHeaders=['Grupo / encuesta','Año','Destino','Coordinadores','Tipo','Segmento','Comentario'];
-const commentMatrix=cs=>cs.map(c=>[c.d.groupLabel,c.d.year,c.d.dest,dimensions(c.d).coordinator.join(', '),commentNames[c.type],c.segment==='estudiantes'?'Estudiantes':c.segment==='noEstudiantes'?'Adultos y profesores':'No desglosado',c.text]);
-function renderComments(ds){const cs=commentRows(ds);$('commentResults').innerHTML='<p>'+cs.length+' coincidencias. Los filtros de servicios identifican el contexto del viaje, no el tema de cada comentario. Búsqueda amplia: similitud ortográfica y diccionario temático local.</p>'+cs.slice(0,state.commentLimit).map(c=>'<article class="comment"><span class="pill">'+esc(commentNames[c.type])+'</span> <small>'+esc(c.segment)+'</small><p>'+esc(c.text)+'</p><small>'+esc(c.d.groupLabel)+' · '+esc(c.d.year)+' · '+esc(c.d.dest)+' · '+esc(dimensions(c.d).coordinator.join(', '))+'</small></article>').join('');$('moreComments').hidden=cs.length<=state.commentLimit;}
-function rawChartLabel(r,dim){if(dim==='category')return names[r.category];if(dim==='group')return r.d.groupLabel;if(dim==='destination')return r.d.dest;if(dim==='serviceDestination')return r.destination;if(dim==='year')return r.d.year;if(dim==='provider')return (r.provider||'SIN PROVEEDOR IDENTIFICADO')+' · '+r.destination;if(dim==='hotel')return r.name+' · '+r.destination+' · '+(r.subtype==='alimentacion'?'ALIMENTACIÓN':'EXPERIENCIA');return dim==='activity'?r.name+' · '+r.destination:r.name;}
+function commentRows(ds){const q=$('search').value.trim(),type=$('commentType').value,mode=$('searchMode').value;return allComments(ds).filter(c=>(!type||c.type===type)&&(!q||(mode==='exact'?c.text.toLocaleLowerCase('es').includes(q.toLocaleLowerCase('es')):broad(q,c.text+' '+c.d.groupLabel+' '+c.d.dest+' ' +coordinatorLabel(c.d)+' '+vendorLabel(c.d)))));}
+const commentHeaders=['Grupo / encuesta','Coordinadores','Vendedores','Año','Destino','Tipo','Segmento','Comentario'];
+const commentMatrix=cs=>cs.map(c=>[c.d.groupLabel,coordinatorLabel(c.d),vendorLabel(c.d),c.d.year,c.d.dest,commentNames[c.type],c.segment==='estudiantes'?'Estudiantes':c.segment==='noEstudiantes'?'Adultos y profesores':'No desglosado',c.text]);
+function renderComments(ds){const cs=commentRows(ds);$('commentResults').innerHTML='<p>'+cs.length+' coincidencias. Los filtros de servicios identifican el contexto del viaje, no el tema de cada comentario. Búsqueda amplia: similitud ortográfica y diccionario temático local.</p>'+cs.slice(0,state.commentLimit).map(c=>'<article class="comment"><span class="pill">'+esc(commentNames[c.type])+'</span> <small>'+esc(c.segment)+'</small><p>'+esc(c.text)+'</p><small>'+esc(c.d.groupLabel)+' · '+esc(c.d.year)+' · '+esc(c.d.dest)+' · '+esc(coordinatorLabel(c.d))+' · '+esc(vendorLabel(c.d))+'</small></article>').join('');$('moreComments').hidden=cs.length<=state.commentLimit;}
+function rawChartLabel(r,dim){if(dim==='category')return names[r.category];if(dim==='group')return r.d.groupLabel+' · '+coordinatorLabel(r.d)+' · '+vendorLabel(r.d);if(dim==='vendor')return vendorLabel(r.d);if(dim==='destination')return r.d.dest;if(dim==='serviceDestination')return r.destination;if(dim==='year')return r.d.year;if(dim==='provider')return (r.provider||'SIN PROVEEDOR IDENTIFICADO')+' · '+r.destination;if(dim==='hotel')return r.name+' · '+r.destination+' · '+(r.subtype==='alimentacion'?'ALIMENTACIÓN':'EXPERIENCIA');return dim==='activity'?r.name+' · '+r.destination:r.name;}
 const chartLabel=(r,dim)=>upper(rawChartLabel(r,dim));
-function chartFacts(ds,segment,mode,dim){return facts(ds,segment,mode).filter(r=>dim==='category'||(dim==='serviceDestination'?['actividad','hotel'].includes(r.category):(['year','group','destination'].includes(dim)?r.category==='viaje':r.category===DIM[dim]))).filter(r=>dim!=='hotel'||!$('chartHotel').value||r.subtype===$('chartHotel').value);}
+function chartFacts(ds,segment,mode,dim){return facts(ds,segment,mode).filter(r=>dim==='category'||(dim==='serviceDestination'?['actividad','hotel'].includes(r.category):(['year','group','destination','vendor'].includes(dim)?r.category==='viaje':r.category===DIM[dim]))).filter(r=>dim!=='hotel'||!$('chartHotel').value||r.subtype===$('chartHotel').value);}
 function renderCompare(ds){
   if(!state.adjustReady&&$('chartSegment').value==='both')$('chartSegment').value='selected';
   const dim=$('chartDim').value, metric=$('chartMetric').value, kind=$('chartType').value, extra=$('chartSegment').value,mode=$('view').value,seg=$('segment').value, base=chartFacts(ds,seg,mode,dim);
@@ -420,7 +457,7 @@ async function exportExcel(sections,title){
     const s=freezeSnapshot(raw),ws=wb.addWorksheet((i+1)+' '+upper(s.title).replace(/[\\/?*\[\]:]/g,' ').slice(0,25));
     ws.addRow(s.headers.map(upper));ws.getRow(1).font={bold:true};
     s.rows.forEach(r=>ws.addRow(r.map(v=>typeof v==='number'?v:upper(v))));
-    ws.columns.forEach((c,j)=>{c.width=j===0?30:s.headers[j]==='COMENTARIO'?95:Math.max(13,Math.min(42,s.headers[j]?.length+4||15));
+    ws.columns.forEach((c,j)=>{c.width=j===0?30:s.headers[j]==='COMENTARIO'?95:/^(GRUPO|ELEMENTO|COORDINADOR|VENDEDOR)/.test(s.headers[j])?36:Math.max(13,Math.min(42,s.headers[j]?.length+4||15));
       if(starHeader(s.headers[j])||String(s.headers[j]).includes('PROMEDIO')||scoreHeader(s.headers[j]))c.numFmt='0.00';
     });
     ws.views=[{state:'frozen',ySplit:1}];if(s.headers.length)ws.autoFilter={from:{row:1,column:1},to:{row:1,column:s.headers.length}};
@@ -436,13 +473,13 @@ function pdfStar(pdf,x,y,r,value){
 }
 async function exportPdf(sections,title){
   if(!sections.length)throw Error('Agrega información al informe.');if(!window.jspdf?.jsPDF)throw Error('jsPDF no está disponible.');
-  const pdf=new window.jspdf.jsPDF({orientation:'landscape',unit:'mm',format:'a4'});if(typeof pdf.autoTable!=='function')throw Error('Complemento de tablas PDF no disponible.');
+  const pdf=new window.jspdf.jsPDF({orientation:'landscape',unit:'mm',format:sections.some(s=>s.headers.length>16)?'a3':'a4'});if(typeof pdf.autoTable!=='function')throw Error('Complemento de tablas PDF no disponible.');
   let logo=null;try{const image=new Image();image.src='./Logo%20Raitrai.png';await image.decode();logo=image;}catch{}
   const width=pdf.internal.pageSize.getWidth(),height=pdf.internal.pageSize.getHeight();
   function header(){pdf.setFillColor(...pdfColors.blue);pdf.rect(0,0,width,17,'F');pdf.setTextColor(255);pdf.setFontSize(12);pdf.setFont('helvetica','bold');pdf.text('RAI TRAI  |  RESULTADOS DE ENCUESTAS',12,10.5);if(logo){try{const w=Math.min(25,10*logo.naturalWidth/logo.naturalHeight);pdf.addImage(logo,'PNG',width-w-10,3,w,10);}catch{}}pdf.setFillColor(...pdfColors.cyan);pdf.rect(0,17,width,1.5,'F');}
   function cards(list,y){if(!list?.length)return y;const cols=5,gap=3,w=(width-24-(cols-1)*gap)/cols;for(const [i,c] of list.entries()){const x=12+(i%cols)*(w+gap),yy=y+Math.floor(i/cols)*23;pdf.setFillColor(...pdfColors.light);pdf.roundedRect(x,yy,w,20,2,2,'F');pdf.setTextColor(...pdfColors.muted);pdf.setFontSize(7);pdf.setFont('helvetica','normal');pdf.text(pdf.splitTextToSize(upper(c[0]),w-4),x+2,yy+5);pdf.setFont('helvetica','bold');pdf.setTextColor(...pdfColors.ink);pdf.setFontSize(13);pdf.text(str(c[1]),x+2,yy+16);}return y+Math.ceil(list.length/cols)*23+2;}
   function rankingChart(s,y){
-    const scoreIdx=s.headers.map(scoreHeader).lastIndexOf(true),nameIdx=s.headers.findIndex(h=>/ELEMENTO|HOTEL/.test(h));
+    const scoreIdx=s.headers.map(scoreHeader).lastIndexOf(true),nameIdx=s.headers.findIndex(h=>/ELEMENTO|HOTEL|^GRUPO$|^VENDEDOR$/.test(h));
     if(scoreIdx<0||nameIdx<0)return y;const data=s.rows.filter(r=>typeof r[scoreIdx]==='number').slice(0,8);if(!data.length)return y;
     const chartH=13+data.length*5.5;if(y+chartH>height-27){pdf.addPage();header();y=23;}
     pdf.setFillColor(...pdfColors.light);pdf.roundedRect(12,y,width-24,chartH,2,2,'F');pdf.setFont('helvetica','bold');pdf.setTextColor(...pdfColors.ink);pdf.setFontSize(8);pdf.text(upper(s.headers[scoreIdx]),15,y+5);
@@ -481,11 +518,11 @@ async function exportPdf(sections,title){
 function renderIdentities(){
   const a=state.identities.aliases||[],rows=a.map((x,i)=>[x.category,x.alias,x.target,i]);let editing=-1;
   const totals=state.data.reduce((n,d)=>n+(d.identityResults?.duplicates||0),0);
-  const catLabels={coordinador:'COORDINADOR',hotel:'HOTEL',actividad:'ACTIVIDAD',proveedor:'PROVEEDOR'};
+  const catLabels={coordinador:'COORDINADOR',hotel:'HOTEL',actividad:'ACTIVIDAD',proveedor:'PROVEEDOR',vendedor:'VENDEDOR'};
   const el=$('identities');
   el.innerHTML='<div class="panel"><h2>UNIFICACIONES DE IDENTIDAD</h2><p class="muted">EVALUACIONES DOBLES DE COORDINADORES CONSOLIDADAS EN LAS ENCUESTAS CARGADAS: '+totals+'. LAS RESPUESTAS ORIGINALES SE CONSERVAN. EL PROMEDIO INDIVIDUAL ES EXACTO; LA DISTRIBUCIÓN Y LOS PORCENTAJES USAN LA ESTRELLA ENTERA MÁS CERCANA. LOS GRUPOS COMPARTIDOS CUENTAN SUS FICHAS ÚNICAS ASOCIADAS, SIN ATRIBUIR RESPUESTAS ANÓNIMAS A UNA FICHA.</p><div class="filters"><div><label for="identityCategory">TIPO</label><select id="identityCategory">'+Object.entries(catLabels).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></div><div><label for="identityAlias">NOMBRE ALTERNATIVO</label><input id="identityAlias" list="identityNames" maxlength="200"></div><div><label for="identityTarget">NOMBRE OFICIAL</label><input id="identityTarget" list="identityNames" maxlength="200"></div></div><datalist id="identityNames"></datalist><div class="toolbar"><button id="saveIdentity" class="primary">GUARDAR / EDITAR EQUIVALENCIA</button> <button id="identityHistory">HISTORIAL</button></div><div class="table-wrap"><table><thead><tr><th>TIPO</th><th>NOMBRE ALTERNATIVO</th><th>NOMBRE OFICIAL</th><th>ACCIONES</th></tr></thead><tbody>'+rows.map(([cat,alias,target,i])=>'<tr><td>'+esc(catLabels[cat])+'</td><td>'+esc(upper(alias))+'</td><td>'+esc(upper(target))+'</td><td><button data-edit-identity="'+i+'">EDITAR</button> <button data-remove-identity="'+i+'">QUITAR</button></td></tr>').join('')+'</tbody></table></div></div>';
   const updateNames=()=>{const cat=$('identityCategory').value;
-    const names=state.data.flatMap(d=>cat==='coordinador'?(d.identityResults?.coordinadores||[]).flatMap(x=>[x.nombre,...x.sourceNames]):cat==='proveedor'?d.rows.map(r=>r.provider):d.rows.filter(r=>r.category===cat).map(r=>r.name));
+    const names=state.data.flatMap(d=>cat==='coordinador'?(d.identityResults?.coordinadores||[]).flatMap(x=>[x.nombre,...x.sourceNames]):cat==='vendedor'?d.groups.flatMap(id=>state.people[id]?.vendedores||[]):cat==='proveedor'?d.rows.map(r=>r.provider):d.rows.filter(r=>r.category===cat).map(r=>r.name));
     $('identityNames').innerHTML=uniq([...names,...a.filter(x=>x.category===cat).flatMap(x=>[x.alias,x.target])].map(upper)).sort().map(x=>'<option value="'+esc(x)+'"></option>').join('');
   };
   $('identityCategory').onchange=updateNames;updateNames();
@@ -503,7 +540,7 @@ function renderIdentities(){
   }catch(e){showError(e);}};
   el.querySelectorAll('[data-remove-identity]').forEach(b=>b.onclick=()=>{if(confirm('¿QUITAR ESTA EQUIVALENCIA Y RECALCULAR LOS RESULTADOS?'))save(a.filter((_,i)=>i!==+b.dataset.removeIdentity));});
 }
-const tabs=[['overview','Resumen'],['destination','Destinos'],['coordinator','Coordinadores'],['activity','Actividades'],['provider','Proveedores'],['hotel','Hoteles'],['transport','Transportes'],['group','Grupos'],['medical','Asistencia médica'],['tracking','Seguimiento y ajustes'],['identities','Unificaciones'],['comments','Comentarios'],['compare','Comparar / gráficos'],['reports','Informes']];
+const tabs=[['overview','Resumen'],['destination','Destinos'],['coordinator','Coordinadores'],['vendor','Vendedores'],['activity','Actividades'],['provider','Proveedores'],['hotel','Hoteles'],['transport','Transportes'],['group','Grupos'],['medical','Asistencia médica'],['tracking','Seguimiento y ajustes'],['identities','Unificaciones'],['comments','Comentarios'],['compare','Comparar / gráficos'],['reports','Informes']];
 function render(){const ds=filtered();$('filterCount').textContent=ds.length+' de '+state.data.length+' encuestas cargadas'+(state.failed.length?' · CARGA PARCIAL: '+state.failed.length+' no disponibles':'');$('view').querySelectorAll('option').forEach(o=>o.disabled=!state.adjustReady&&o.value!=='original');$('policy').disabled=!state.adjustReady;
   $('resultadosEncuestasRoot').querySelectorAll('.tab').forEach(x=>x.hidden=true);const basic=['overview','tracking','identities','comments','compare','reports'];const section=basic.includes(state.tab)?state.tab:'detail';$(section).hidden=false;
   $('tabs').querySelectorAll('button').forEach(b=>b.classList.toggle('active',b.dataset.tab===state.tab));
@@ -512,7 +549,7 @@ function render(){const ds=filtered();$('filterCount').textContent=ds.length+' d
   $(section).querySelectorAll('table[data-sort-id]').forEach(t=>{const rule=state.sorts[t.dataset.sortId];if(rule)applyDomSort(t,rule.col,rule.dir);});
 }
 function setup(){
-  prepareResultsDialog();bindTrackingActions();
+  prepareResultsDialog();bindTrackingActions();initVendorControls();
   $('resultadosEncuestasRoot').querySelectorAll('select option').forEach(o=>o.textContent=upper(o.textContent));
   $('resultadosEncuestasRoot').addEventListener('click',e=>{const button=e.target.closest('.sort-head');if(!button)return;const th=button.closest('th'),t=th?.closest('table');if(!t)return;const col=+th.dataset.col,key=t.dataset.sortId,old=state.sorts[key];const dir=old?.col===col?-old.dir:(col===0&&t.tBodies[0]?.rows[0]?.cells[col]?.dataset.sortNumber!=='1'?1:-1);state.sorts[key]={col,dir};applyDomSort(t,col,dir);if(key==='chartTable'&&state.chart&&state.chartData){const order=ordered(state.chartData.rows,key).slice(0,30),labels=order.map(r=>r[0]);state.chart.data.labels=labels;state.chart.data.datasets.forEach((d,i)=>{d.data=order.map(r=>r[i+1]===''?null:r[i+1]);});state.chart.update('none');state.chartData.chart=state.chart.toBase64Image();}});
   $('tabs').innerHTML=tabs.map(([id,label])=>'<button data-tab="'+id+'">'+esc(upper(label))+'</button>').join('');$('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{state.tab=b.dataset.tab;render();});
@@ -531,6 +568,6 @@ function setup(){
 setup();
 let initialized=false;
 onAuthStateChanged(auth,async user=>{
-  if(!user){initialized=false;state.data=[];state.reports=[];state.adjustments={};state.adjustReady=false;state.surveys=[];state.groups=[];state.catalog=[];state.chartData=null;$('modal').close();['overview','detail','tracking','commentResults','chartTable','reportList'].forEach(id=>$(id).replaceChildren());status('Inicia sesión en Rai Trai para acceder.',true);return;}
+  if(!user){initialized=false;state.data=[];state.reports=[];state.adjustments={};state.adjustReady=false;state.surveys=[];state.groups=[];state.catalog=[];state.people={};state.peopleWarning='';state.chartData=null;$('modal').close();['overview','detail','tracking','commentResults','chartTable','reportList'].forEach(id=>$(id).replaceChildren());status('Inicia sesión en Rai Trai para acceder.',true);return;}
   if(initialized)return;initialized=true;try{busy(true);await initBase();busy(false);await load();}catch(e){busy(false);showError(e);}
 });
