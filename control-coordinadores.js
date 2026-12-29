@@ -79,6 +79,12 @@ function vigente(meta){if(!meta?.ruta)return {label:'Faltante',cls:'bad'};if(!me
 let estadosPago = [], claveSesionPago = '', consultaPagos = 0;
 const filtroPago = () => $('coordSoloPagos')?.value || '';
 const pendientePago = x => ['por_revisar','postergado'].includes(x?.estado);
+function coincideFiltroPago(x, filtro){
+  if(filtro==='pagado')return x?.estado==='pagado';
+  if(filtro==='exportado')return x?.estado==='exportado';
+  if(filtro)return pendientePago(x);
+  return true;
+}
 function estadoPago(c,id,tipo){
   return estadosPago.find(x=>x.coordinadorId===c.id &&
     (tipo==='operativa'?x.asignacionId===id:!x.asignacionId&&x.grupoId===id));
@@ -144,8 +150,8 @@ function prepararFiltroPagos() {
   }
 }
 function render(){if(!state.user||!$('cards'))return;prepararFiltroPagos();$('period').textContent=`Período: 01 MARZO ${state.ano} a 01 MARZO ${state.ano+1} (fecha final excluida)`;const filtro=norm($('coordBuscar').value),all=$('showAll').checked;const visibles=filtros.filtrar(state.personas.filter(c=>all||state.travelError||state.loading||operacion.activo(c)||
-   (filtroPago()==='pagado'&&pagosDelAno(c).some(x=>x.estado==='pagado'))),$('coordBuscar').value)
- .filter(c=>!filtroPago()||pagosDelAno(c).some(x=>filtroPago()==='pagado'?x.estado==='pagado':pendientePago(x)))
+   (['pagado','exportado'].includes(filtroPago())&&pagosDelAno(c).some(x=>coincideFiltroPago(x,filtroPago())))),$('coordBuscar').value)
+ .filter(c=>!filtroPago()||pagosDelAno(c).some(x=>coincideFiltroPago(x,filtroPago())))
  .sort((a,b)=>U(a.nombre).localeCompare(U(b.nombre),'es'));
  state.filtrados=visibles;filtros.pintar();$('cards').replaceChildren();$('count').textContent=`${visibles.length} coordinadores${all||state.travelError||state.loading?' del catálogo':' del año seleccionado'}`;
  for(const c of visibles){const card=node('article',{class:'person'}),photo=node('div',{class:'thumb'});if(/^https:\/\//i.test(c.fotoURL||'')){const img=node('img',{src:c.fotoURL,alt:U(c.nombre),loading:'lazy'});img.onerror=()=>photo.replaceChildren(text('span','Sin foto'));photo.append(img);}else photo.append(text('span','Sin foto'));const info=node('div',{class:'person-info'},text('strong',U(c.nombre)));
@@ -401,7 +407,27 @@ async function publicSign(token){
  }catch(e){notice(status,e.message,'error');}
 }
 function cleanup(){consultaPagos++;estadosPago=[];claveSesionPago='';if($('coordSoloPagos')) $('coordSoloPagos').value='';state.unsub.forEach(fn=>fn());state.unsub=[];state.load++;document.querySelectorAll('dialog').forEach(d=>d.close());state.personas=[];state.entregas=[];state.viajes=[];state.stock=[];state.asignaciones=[];state.perfiles.clear();state.operador=null;filtros.limpiar();}
+function instalarFiltroConfirmacion(){
+  const barra=$('coordFiltroPagos'),control=$('coordSoloPagos');
+  if(!barra||!control)return;
+  if(control.tagName==='SELECT'&&!Array.from(control.options).some(o=>o.value==='exportado')){
+    control.add(new Option('Por confirmar pago','exportado'));
+  }
+  if(barra.querySelector('[data-pago-filtro="exportado"]'))return;
+  const pagado=barra.querySelector('[data-pago-filtro="pagado"]');
+  const plantilla=pagado||barra.querySelector('button[data-pago-filtro]');
+  const opcion=plantilla?plantilla.cloneNode(true):node('button',{type:'button',class:'btn'});
+  opcion.removeAttribute('id');
+  opcion.type='button';
+  opcion.dataset.pagoFiltro='exportado';
+  opcion.textContent='Por confirmar pago';
+  opcion.disabled=true;
+  opcion.setAttribute('aria-pressed','false');
+  if(pagado)pagado.before(opcion);
+  else barra.append(opcion);
+}
 function init(){
+ instalarFiltroConfirmacion();
  $('coordFiltroPagos')?.addEventListener('click',event=>{
    const opcion=event.target.closest('[data-pago-filtro]');
    if(!opcion||opcion.disabled)return;
