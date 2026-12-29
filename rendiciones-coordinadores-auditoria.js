@@ -231,6 +231,7 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
       const problemas = [];
       if (pendientes.length) problemas.push(pendientes.length+' gastos por revisar');
       if (ficha.sinAsignar.length) problemas.push(ficha.sinAsignar.length+' abonos por asignar');
+      if(ficha.abonosCoordinadorPendientes?.length) problemas.push(ficha.abonosCoordinadorPendientes.length+' solicitudes de abono pendientes de confirmar o anular');
       if (sinTasa.length) problemas.push(sinTasa.length+' movimientos sin tipo de cambio');
       if (ficha.pax === null) problemas.push('pasajeros efectivos pendientes');
       const docs = ficha.documentos || {};
@@ -289,7 +290,7 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
         if (!pagado && !excluido) {
           const editor = nodo('div','','ren-edicion');
           const importe = campo('Monto '+g.moneda,g.aprobado ? g.monto : g.declarado);
-          const factor = campo(g.moneda==='USD'?'CLP por USD (vacío: rendir en USD)':'CLP por '+g.moneda,g.tipoCambio);
+          const factor = campo('CLP por '+g.moneda,g.tipoCambio);
           const categoria = nodo('select');
           categoria.setAttribute('aria-label','Categoría del gasto');
           categoria.append(...[...new Set([...(categorias || []),g.categoria])].filter(Boolean)
@@ -299,9 +300,7 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
           const eq = nodo('span');
           const calcular = () => {
             const tasa = g.moneda==='CLP'?1:Number(factor.input.value);
-            eq.textContent = tasa>0 ? clp(Math.round(Number(importe.input.value)*tasa)) +
-              (g.moneda==='USD' ? ' · Se rendirá en CLP' : '') :
-              (g.moneda==='USD' ? 'Se rendirá en USD' : 'Tipo de cambio pendiente');
+            eq.textContent = tasa>0 ? clp(Math.round(Number(importe.input.value)*tasa)) : 'Tipo de cambio pendiente';
           };
           importe.input.oninput = factor.input.oninput = calcular;
           calcular();
@@ -346,7 +345,7 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
         if (a.sinAsignar && !pagado) acciones.append(boton('Asignar',() => {
           if (confirm('¿Confirmas que '+ficha.nombre+' recibió este abono?')) return cambiar('rendicionAsignarAbono',{abonoId:a.id});
         }));
-        if (a.confirmado && !a.sinAsignar && !pagado) acciones.append(boton('Desasignar',() => {
+        if (a.confirmado && !a.sinAsignar && !pagado && !a.asignacionFija) acciones.append(boton('Desasignar',() => {
           if (confirm('¿Quitar el destinatario de este abono efectuado?')) return cambiar('rendicionDesasignarAbono',{abonoId:a.id});
         }));
         if (a.confirmado && !a.sinAsignar && a.moneda!=='CLP' && !pagado) acciones.append(boton('Guardar tasa',
@@ -356,6 +355,17 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
       }
       if (!ficha.abonos.length && !ficha.sinAsignar.length && !ficha.abonosPendientes?.length) abonos.append(nodo('p','Sin abonos registrados.'));
 
+      if(ficha.anticiposHonorarios?.length){
+        const anticipos=seccion('Anticipos de honorarios confirmados');
+        const fila=tabla(anticipos,['Asunto','Monto CLP']);
+        for(const a of ficha.anticiposHonorarios)fila(a.asunto,clp(a.monto));
+        anticipos.append(nodo('p','Estos pagos descuentan honorarios, no fondos por rendir.'));
+      }
+      if(ficha.abonosCoordinadorPendientes?.length){
+        const pendientes=seccion('Solicitudes de abono pendientes');
+        const fila=tabla(pendientes,['Asunto','Aplicación','Monto']);
+        for(const a of ficha.abonosCoordinadorPendientes)fila(a.asunto,a.aplicacion==='ANTICIPO_HONORARIOS'?'Anticipo':'Fondos por rendir',clp(a.monto));
+      }
       function archivoGuardado(tipo,respaldo) {
         if (!respaldo?.startsWith('privado:')) return enlace('Ver respaldo',respaldo);
         return boton('Abrir respaldo',async ()=>{
@@ -503,16 +513,11 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
       const gastosAprobados = ficha.gastos.filter(gasto => gasto.aprobado);
 
       function saldo(moneda) {
-        if ((pagado || aprobacionVigente || Object.keys(aprobado?.transferenciasPago || {}).length) &&
-            Number.isFinite(aprobado?.saldos?.[moneda])) return aprobado.saldos[moneda];
-
-        const suma = (items, sonGastos = false) => items.reduce((total, item) => {
-          const convertido = sonGastos && item.moneda === 'USD' &&
-            Number.isFinite(item.tipoCambio) && item.tipoCambio > 0 &&
-            Number.isSafeInteger(item.equivalenteCLP) && item.equivalenteCLP >= 0;
-          const esUSD = item.moneda === 'USD' && !convertido;
-          return total + (moneda === 'USD' ? (esUSD ? item.monto : 0) :
-            (esUSD ? 0 : (item.equivalenteCLP ?? 0)));
+        const suma = items => items.reduce((total, item) => {
+          if (moneda === 'USD') {
+            return total + (item.moneda === 'USD' ? item.monto : 0);
+          }
+          return total + (item.moneda === 'USD' ? 0 : (item.equivalenteCLP ?? 0));
         }, 0);
 
         const devolucion = docs[moneda];
@@ -523,28 +528,22 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
           ? ficha.descuentos.reduce((total, ajuste) => total + ajuste.monto, 0)
           : 0;
 
-        const resultado = suma(ficha.abonos) - suma(gastosAprobados, true) - devuelto + ajustes;
-        return moneda === 'USD' ? Math.round(resultado * 100) / 100 : resultado;
+        return suma(ficha.abonos) - suma(gastosAprobados) - devuelto + ajustes;
       }
 
       const saldoCLP = saldo('CLP');
       const liquido = Number(cb.liquido || 0);
+      const anticiposCLP=(ficha.anticiposHonorarios||[]).reduce((n,x)=>n+x.monto,0);
       const proyeccionCLP = cb.revisado && liquido > 0
-        ? clp(Math.max(0, liquido - saldoCLP))
+        ? clp(Math.max(0, liquido-Math.max(0,saldoCLP)-anticiposCLP)+Math.max(0,-saldoCLP))
         : 'Pendiente de revisar boleta';
 
       const fila = tabla(pago, ['Concepto', 'Monto']);
       fila('Bruto acordado', clp(bruto || 0));
       fila('Líquido de boleta', clp(liquido));
-      const saldoUSD = saldo('USD');
-      function conceptoSaldo(moneda, valor) {
-        if (valor > 0) return `Saldo ${moneda} a favor de Rai Trai`;
-        if (valor < 0) return `Saldo ${moneda} a favor del coordinador`;
-        return `Saldo ${moneda} sin diferencias`;
-      }
-
-      fila(conceptoSaldo('CLP', saldoCLP), clp(Math.abs(saldoCLP)));
-      fila(conceptoSaldo('USD', saldoUSD), 'USD ' + numero.format(Math.abs(saldoUSD)));
+      if(anticiposCLP)fila('Anticipos de honorarios ya pagados',clp(anticiposCLP));
+      fila('Saldo CLP (positivo a favor de Rai Trai)', clp(saldoCLP));
+      fila('Saldo USD (positivo a favor de Rai Trai)', 'USD ' + numero.format(saldo('USD')));
       fila('Proyección CLP antes de revisión de pago', proyeccionCLP);
       if (aprobado?.pago) pago.append(nodo('p','Pago registrado · '+clp(aprobado.pago.monto),'ren-total'));
       else if (aprobado?.lotePagoId) pago.append(nodo('p','Incluido en lote bancario','ren-total'));
