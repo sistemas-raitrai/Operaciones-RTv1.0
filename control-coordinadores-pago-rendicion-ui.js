@@ -1,4 +1,4 @@
-import {abrirCierreEquipamiento} from './control-coordinadores-equipamiento-cierre-ui.js?v=20261229-cierre-equipo';
+import {abrirCierreEquipamiento,montarCierreEquipamiento} from './control-coordinadores-equipamiento-cierre-ui.js?v=20261229-cierre-equipo-v2';
 const clp = new Intl.NumberFormat('es-CL',{style:'currency',currency:'CLP'});
 const usd = new Intl.NumberFormat('es-CL',{minimumFractionDigits:2,maximumFractionDigits:2});
 const normalizar = texto => String(texto || '').normalize('NFD')
@@ -97,6 +97,13 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
       const {aprobado,beneficiario,actualizado,base,rendicionId,cierreEquipamiento} = await api('rendicionPagoConsultar',ids);
       if (turno !== secuencia || !dlg.open) return;
       const datos = {...ids,aprobadoEn:aprobado.aprobadoEn};
+      // El primer paso del pago es la custodia general, nunca la devolución por folio.
+      if(modo==='ejecutar'&&actualizado&&base?.equipoPendiente&&!base.historicoParcial){
+        seccion=bloque('Devolución de equipamiento');
+        await montarCierreEquipamiento({api,body:seccion,estadoMsg:aviso,coordinadorId:c.id,nombre:c.nombre,grupoId:ids.grupoId,
+          isOpen:()=>dlg.open&&turno===secuencia,onSaved:async()=>{if(dlg.open&&turno===secuencia){await cargar();void actualizar?.();}}});
+        return;
+      }
       seccion=bloque('Acta de rendición');
       const actaSeccion=seccion;
       try{
@@ -221,20 +228,21 @@ export function abrirPagoRendicion({api,modal,c,gs,viajesContinuidad=[],actualiz
         aviso.textContent='Datos bancarios guardados en la ficha del coordinador.';
       });
       guardar.disabled=true;
-      const anexo=bloque('Equipamiento del coordinador');
+      const anexo=bloque('Equipamiento del coordinador',true);
       seccion=anexo;
       const estadoEquipo=cierreEquipamiento?.estado;
       linea(estadoEquipo==='todo'?'Devolución completa confirmada':estadoEquipo==='continua'?'Equipamiento en continuidad':estadoEquipo==='faltantes'?'Revisión con excepciones':'Pendiente de confirmar devolución o continuidad');
       if(base.equipoPendiente)linea('Confirma el cierre general para continuar. No necesitas revisar una firma por cada viaje.');
-      for(const item of cierreEquipamiento?.filas||[]){
-        if(item.estado==='devuelto'||item.estado==='condonado')continue;
+      if(estadoEquipo==='todo'&&!base.historicoParcial)linea('Todos los viajes regularizados · 0 implementos pendientes. No se requieren devoluciones individuales.');
+      for(const item of estadoEquipo==='todo'||base.historicoParcial?[]:(cierreEquipamiento?.filas||[])){
+        if(item.bloqueada||item.estado==='devuelto'||item.estado==='condonado')continue;
         const resolucion=item.bloqueada?item.situacionPago:item.grupoCargo===ids.grupoId?'Descontar en este pago':item.grupoCargo?'Asignado a otro pago':'Pendiente · sin descuento';
         linea(item.articulo+' · '+item.cantidad+' · '+clp.format(item.precio)+' por unidad · '+resolucion);
       }
       linea('Descuento de equipamiento en este pago: '+clp.format(base.equipo));
       if(base.historicoParcial)linea('Pago parcialmente confirmado: se conservan las cifras del registro anterior.');
       if(!base.historicoParcial)boton('Revisar devolución / editar implementos',()=>{if((datosModificados()||JSON.stringify(valoresAjustes())!==JSON.stringify(ajustesGuardados))&&!confirm('Al guardar el equipamiento se recargará la configuración del pago. Los cambios manuales sin guardar se perderán. ¿Continuar?'))return;return abrirCierreEquipamiento({api,modal,coordinadorId:c.id,nombre:c.nombre,grupoId:ids.grupoId,onSaved:async()=>{await cargar();void actualizar?.();}});});
-      if(abrirEquipamiento)boton('Ver anexos y movimientos de Bodega',async()=>{dlg.close();abrirEquipamiento();});
+      if(abrirEquipamiento){const historial=document.createElement('details'),sum=document.createElement('summary');sum.textContent='Historial de anexos y Bodega';historial.append(sum);seccion.append(historial);const anterior=seccion;seccion=historial;boton('Consultar historial',async()=>{dlg.close();abrirEquipamiento();});seccion=anterior;}
       seccion=bloque('Ajustes manuales del pago');
       linea('No modifican los gastos ni la boleta archivada. Registra motivo y monto en CLP; si corresponde cambiar honorarios brutos, corrige la boleta antes de pagar.');
       const ajustesGuardados=aprobado.pagoPreparado?.ajustesManuales||aprobado.pagoExportado?.ajustesManuales||[];
