@@ -182,6 +182,38 @@
   #resultadosEncuestasRoot .filters-panel,#resultadosEncuestasRoot .toolbar,
   #resultadosEncuestasRoot button,#resultadosEncuestasRoot dialog {display:none!important}
 }
+
+/* Resultados visuales y ordenación (v2) */
+#resultadosEncuestasRoot table,#resultadosEncuestasRoot select,#resultadosEncuestasRoot option {text-transform:uppercase}
+#resultadosEncuestasRoot table th {padding:.45rem .5rem;vertical-align:middle}
+#resultadosEncuestasRoot button.sort-head {
+  min-height:0;display:inline-flex;gap:.3rem;padding:0;margin:0;
+  border:0;background:transparent;color:inherit;
+  text-align:left;font-size:inherit;box-shadow:none;white-space:nowrap
+}
+#resultadosEncuestasRoot button.sort-head:hover {color:var(--res-azul);background:transparent}
+#resultadosEncuestasRoot .sort-icon {font-size:.67rem;color:#6f8295}
+#resultadosEncuestasRoot th[aria-sort="ascending"],#resultadosEncuestasRoot th[aria-sort="descending"] {background:#dcecf7}
+#resultadosEncuestasRoot th[aria-sort="ascending"] .sort-icon,#resultadosEncuestasRoot th[aria-sort="descending"] .sort-icon {color:var(--res-azul)}
+#resultadosEncuestasRoot td[data-sort-number="1"] {white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+#resultadosEncuestasRoot .stars {display:inline-block;position:relative;letter-spacing:1px;font-size:1.03rem;line-height:1.15;vertical-align:middle;white-space:nowrap}
+#resultadosEncuestasRoot .stars-base {color:#d6dfe6}
+#resultadosEncuestasRoot .stars-fill {color:#d4a017;position:absolute;left:0;top:0;overflow:hidden;white-space:nowrap}
+#resultadosEncuestasRoot .star-number {color:var(--res-tinta);font-size:.82rem;display:inline-block;min-width:2.5em}
+#resultadosEncuestasRoot .rank-chip {display:inline-block;background:#eaf2f8;color:var(--res-azul);border-radius:8px;padding:.2rem .55rem;font-weight:750}
+#resultadosEncuestasRoot .score-chip {display:inline-block;min-width:4.15em;text-align:center;border-radius:7px;padding:.25rem .48rem;font-weight:750;letter-spacing:.015em}
+#resultadosEncuestasRoot .score-high {color:#16643c;background:#e2f5e9}
+#resultadosEncuestasRoot .score-mid {color:#12648e;background:#e2eff7}
+#resultadosEncuestasRoot .score-low {color:#885500;background:#fff1d2}
+#resultadosEncuestasRoot .score-bad {color:#98282b;background:#fbe7e9}
+#resultadosEncuestasRoot .distribution {display:inline-block;text-align:center;padding:.18rem .38rem;min-width:1.7rem;border-radius:5px;font-weight:650}
+#resultadosEncuestasRoot .d1 {background:#fce5e7;color:#a12430}
+#resultadosEncuestasRoot .d2 {background:#fff0e0;color:#b4500e}
+#resultadosEncuestasRoot .d3 {background:#fff6d6;color:#896300}
+#resultadosEncuestasRoot .d4 {background:#edf6dc;color:#507819}
+#resultadosEncuestasRoot .d5 {background:#e1f4ea;color:#18744e}
+#resultadosEncuestasRoot .comment small,#resultadosEncuestasRoot .comment .pill,#resultadosEncuestasRoot .report-item h3 {text-transform:uppercase}
+
 </style>
 </head>
 <body>
@@ -206,7 +238,7 @@
 <div><label for="segment">Pasajeros</label><select id="segment"><option value="general">Todos</option><option value="estudiantes">Estudiantes</option><option value="noEstudiantes">Adultos y profesores</option></select><label for="scope" style="margin-top:8px">Alcance</label><select id="scope"><option value="context">Experiencia de los grupos</option><option value="specific">Evaluación específica</option></select></div>
 <div><label for="from">Inicio desde</label><input id="from" type="date"><label for="to" style="margin-top:8px">Hasta</label><input id="to" type="date"></div>
 </div><p class="filter-help">Selección múltiple: Ctrl/Cmd + clic. Sin selección = todos. El año determina las encuestas a cargar.</p>
-<div class="toolbar filter-footer"><label for="view">Resultados</label><select id="view"><option value="corrected">Depurados (sin penalización)</option><option value="original">Originales</option><option value="weighted">Ponderados</option></select><button id="policy">Reglas de ponderación</button><span id="filterCount" class="muted"></span></div>
+<div class="toolbar filter-footer"><label for="view">Resultados</label><select id="view"><option value="corrected">Depurados (sin penalización)</option><option value="original">Originales</option><option value="weighted" selected>Ponderados</option></select><button id="policy">Reglas de ponderación</button><span id="filterCount" class="muted"></span></div>
 </details>
 <nav class="tabs" aria-label="Secciones" id="tabs"></nav>
 <section id="overview" class="tab"></section>
@@ -215,7 +247,7 @@
 <section id="comments" class="tab" hidden>
 <div class="panel"><h2>Comentarios anónimos</h2><div class="toolbar"><input id="search" placeholder="Buscar palabras o frases" type="search" style="flex:1;min-width:180px"><select id="searchMode"><option value="broad">Amplia</option><option value="exact">Exacta (frase literal)</option></select><select id="commentType"><option value="">Todos los tipos</option><option value="positivos">Lo mejor del viaje</option><option value="mejoras">Oportunidades de mejora</option><option value="generales">Comentario general</option><option value="medica">Asistencia médica</option></select><button id="commentExcel">Excel</button><button id="commentReport">Agregar al informe</button></div><div id="commentResults"></div><button id="moreComments" hidden>Ver más</button></div>
 </section>
-<section id="compare" class="tab" hidden><div class="panel"><h2>Comparar y crear gráficos</h2><div class="filters"><div><label for="chartDim">Agrupar por</label><select id="chartDim"><option value="hotel">Hotel</option><option value="activity">Actividad</option><option value="provider">Proveedor (actividades)</option><option value="coordinator">Coordinador</option><option value="destination">Destino (viaje)</option><option value="group">Grupo (viaje)</option><option value="year">Año (viaje)</option><option value="transport">Transporte</option><option value="medical">Asistencia médica</option><option value="category">Categoría de evaluación</option></select></div><div><label for="chartMetric">Indicador</label><select id="chartMetric"><option value="score">Promedio</option><option value="satisfaction">Satisfacción (4–5)</option><option value="negative">Insatisfacción (1–2)</option><option value="count">Evaluaciones</option><option value="distribution">Distribución 1–5</option></select></div><div><label for="chartType">Gráfico</label><select id="chartType"><option value="bar">Barras</option><option value="horizontal">Horizontal</option><option value="line">Líneas</option><option value="pie">Circular (cantidad)</option><option value="stack">Barras apiladas</option></select></div><div><label for="chartSegment">Comparación adicional</label><select id="chartSegment"><option value="selected">Segmento del filtro</option><option value="passenger">Estudiantes vs adultos</option><option value="year">Por año</option><option value="both">Original depurado vs ponderado</option></select></div><div><label for="chartHotel">Detalle hoteles</label><select id="chartHotel"><option value="">Ambos por separado</option><option value="experiencia">Experiencia general</option><option value="alimentacion">Alimentación</option></select></div><div><label for="chartItems">Elementos a comparar</label><select id="chartItems" multiple></select></div></div><div class="toolbar"><button id="chartExcel">Excel del gráfico</button><button id="chartReport" class="primary">Agregar gráfico al informe</button></div><div id="chartNote" class="muted"></div><div class="chart"><canvas id="customChart"></canvas></div><div id="chartTable"></div></div></section>
+<section id="compare" class="tab" hidden><div class="panel"><h2>Comparar y crear gráficos</h2><div class="filters"><div><label for="chartDim">Agrupar por</label><select id="chartDim"><option value="hotel">Hotel</option><option value="activity">Actividad</option><option value="provider">Proveedor (actividades)</option><option value="coordinator">Coordinador</option><option value="destination">DESTINO (VIAJE)</option><option value="serviceDestination">DESTINO REAL (SERVICIOS)</option><option value="group">Grupo (viaje)</option><option value="year">Año (viaje)</option><option value="transport">Transporte</option><option value="medical">Asistencia médica</option><option value="category">Categoría de evaluación</option></select></div><div><label for="chartMetric">Indicador</label><select id="chartMetric"><option value="score">PROMEDIO</option><option value="rank">PUNTAJE /100</option><option value="satisfaction">Satisfacción (4–5)</option><option value="negative">Insatisfacción (1–2)</option><option value="count">Evaluaciones</option><option value="distribution">Distribución 1–5</option></select></div><div><label for="chartType">Gráfico</label><select id="chartType"><option value="bar">Barras</option><option value="horizontal">Horizontal</option><option value="line">Líneas</option><option value="pie">Circular (cantidad)</option><option value="stack">Barras apiladas</option></select></div><div><label for="chartSegment">Comparación adicional</label><select id="chartSegment"><option value="selected">Segmento del filtro</option><option value="passenger">Estudiantes vs adultos</option><option value="year">Por año</option><option value="both">Original depurado vs ponderado</option></select></div><div><label for="chartHotel">Detalle hoteles</label><select id="chartHotel"><option value="">Ambos por separado</option><option value="experiencia">Experiencia general</option><option value="alimentacion">Alimentación</option></select></div><div><label for="chartItems">Elementos a comparar</label><select id="chartItems" multiple></select></div></div><div class="toolbar"><button id="chartExcel">EXCEL DEL GRÁFICO</button><button id="chartPdf">PDF DEL GRÁFICO</button><button id="chartReport" class="primary">Agregar gráfico al informe</button></div><div id="chartNote" class="muted"></div><div class="chart"><canvas id="customChart"></canvas></div><div id="chartTable"></div></div></section>
 <section id="reports" class="tab" hidden><div class="panel"><h2>Informe personalizado</h2><label for="reportTitle">Título</label><input id="reportTitle" value="Informe de resultados de encuestas"><div class="toolbar"><button id="reportPdf" class="primary">Descargar PDF</button><button id="reportExcel">Descargar Excel</button><button id="reportClear">Vaciar informe</button></div><p class="muted">Cada sección guarda sus filtros, valores y criterio al momento de agregarla.</p><div id="reportList"></div></div></section>
 <dialog id="modal"><button id="modalClose" class="close" aria-label="Cerrar">Cerrar</button><div id="modalBody"></div></dialog>
 </div>
@@ -238,7 +270,7 @@
       } catch (error) {
         console.warn("No se pudo inicializar el encabezado.", error);
       }
-      await import("./resultados-encuestas.js?v=1");
+      await import("./resultados-encuestas.js?v=2-destinos-ranking");
     } catch (error) {
       console.error(error);
       const estado = document.getElementById("status");
