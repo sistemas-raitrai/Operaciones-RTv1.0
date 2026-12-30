@@ -334,7 +334,7 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
       if (extras && !pagado) { extras.hidden = false; gastos.append(extras); }
       const abonos = seccion('Abonos');
       const abonoFila = tabla(abonos,['Concepto','Monto original','Tipo de cambio','Equivalente CLP','Estado','Acciones'],'abonos');
-      for (const a of [...ficha.abonos,...ficha.sinAsignar.map(x=>({...x,sinAsignar:true})),...(ficha.abonosPendientes || [])]) {
+      for (const a of [...ficha.abonos,...ficha.sinAsignar.map(x=>({...x,sinAsignar:true}))]) {
         const tipo = campo('CLP por '+a.moneda,a.tipoCambio);
         const eq = nodo('span',a.equivalenteCLP === null ? 'Pendiente' : clp(a.equivalenteCLP));
         tipo.input.oninput = () => {
@@ -355,7 +355,19 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
         abonoFila(a.asunto,a.moneda+' '+numero.format(a.monto),a.moneda==='CLP'?'—':
           a.sinAsignar||!a.confirmado||pagado?(a.tipoCambio?numero.format(a.tipoCambio):'—'):tipo.wrap,eq,estado,acciones.childElementCount ? acciones : '—');
       }
-      if (!ficha.abonos.length && !ficha.sinAsignar.length && !ficha.abonosPendientes?.length) abonos.append(nodo('p','Sin abonos registrados.'));
+      if (!ficha.abonos.length && !ficha.sinAsignar.length) abonos.append(nodo('p','Sin abonos efectuados.'));
+      // No mezclar movimientos no confirmados en origen con fondos recibidos.
+      const noConfirmados = ficha.abonosPendientes || [];
+      if (noConfirmados.length) {
+        const detalle = nodo('details');
+        detalle.append(nodo('summary','Abonos sin confirmar en origen ('+noConfirmados.length+')'));
+        const filaPendiente = tabla(detalle,['Concepto','Monto original','Estado'],'abonos');
+        for (const a of noConfirmados) {
+          filaPendiente(a.asunto,a.moneda+' '+numero.format(a.monto),
+            estadoTabla('Sin confirmar en origen','pendiente'));
+        }
+        abonos.append(detalle);
+      }
 
       if(ficha.anticiposHonorarios?.length){
         const anticipos=seccion('Anticipos de honorarios confirmados');
