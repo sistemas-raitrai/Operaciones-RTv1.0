@@ -251,7 +251,17 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
         const turno = generacion;
         guardando = true;
         try {
-          await api(accion,{...seleccion,huella,...payload});
+          const datos = {...seleccion,huella,...payload};
+          let resultado = await api(accion,datos);
+          if (resultado.requiereConfirmarCoincidencia) {
+            if (grupo !== grupoId || turno !== generacion || select.value !== seleccion.coordinadorId) return false;
+            const lista = (resultado.coincidencias || []).map(x=>x.moneda+' '+numero.format(x.monto)).join(' · ');
+            if (!confirm('ATENCIÓN: ya existe un abono efectuado por el mismo concepto y moneda en este grupo: '+lista+
+              '. Solo continúa si este registro corresponde a OTRO pago realmente efectuado. ¿Confirmar igualmente?')) return false;
+            resultado = await api(accion,{...datos,huellaCoincidencias:resultado.huellaCoincidencias});
+            if (resultado.requiereConfirmarCoincidencia || resultado.guardado === false)
+              throw new Error('Los abonos coincidentes cambiaron. Actualiza antes de confirmar.');
+          }
           if (grupo === grupoId && turno === generacion && select.value === seleccion.coordinadorId) {
             return await cargar(false,true);
           }
@@ -361,10 +371,20 @@ export function instalarAuditoriaRendicion({auth, seleccionar, categorias, actua
       if (noConfirmados.length) {
         const detalle = nodo('details');
         detalle.append(nodo('summary','Abonos sin confirmar en origen ('+noConfirmados.length+')'));
-        const filaPendiente = tabla(detalle,['Concepto','Monto original','Estado'],'abonos');
+        const filaPendiente = tabla(detalle,['Concepto','Monto original','Estado','Acciones'],'abonos');
+        const abonoProtegido = pagado || Object.keys(aprobado?.transferenciasPago || {}).length > 0;
         for (const a of noConfirmados) {
+          const acciones = nodo('div','','ren-acciones');
+          if (!abonoProtegido && !a.asignacionFija) {
+            acciones.append(boton('Confirmar y asignar',() => {
+              if (!confirm('¿Confirmas que '+ficha.nombre+' recibió efectivamente '+a.moneda+' '+numero.format(a.monto)+
+                ' por '+a.asunto+'? No confirmes si solo estaba planificado o si ya está registrado como efectuado.')) return;
+              return cambiar('rendicionAsignarAbono',{abonoId:a.id,confirmarOrigen:true});
+            }));
+          }
           filaPendiente(a.asunto,a.moneda+' '+numero.format(a.monto),
-            estadoTabla('Sin confirmar en origen','pendiente'));
+            estadoTabla('Sin confirmar en origen','pendiente'),
+            acciones.childElementCount ? acciones : (a.asignacionFija ? 'Confirmar en origen bancario' : '—'));
         }
         abonos.append(detalle);
       }
