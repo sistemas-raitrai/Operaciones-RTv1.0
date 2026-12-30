@@ -155,6 +155,57 @@ async function cargarEstadosPago() {
     if (consulta === consultaPagos && $('coordPagosEstado')) $('coordPagosEstado').textContent = error.message;
   }
 }
+// Separa el estado de pago del filtro de equipamiento sin cambiar la lógica de filtrado.
+const filtrosEquipoPago=new Set(['equipo_aprobado','equipo_pendiente']);
+function pagoPrincipal(valor){
+ return filtrosEquipoPago.has(valor)?'pendiente':valor==='pagado'||valor==='exportado'||!valor?valor:'pendiente';
+}
+function instalarBarraPagos(){
+ const cont=$('coordFiltroPagos'),control=$('coordSoloPagos');
+ if(!cont||!control||cont.querySelector('[data-cc-pago-barra]'))return;
+ const opciones=[['','Todos'],['pendiente','Pendientes de pago'],['exportado','Pagos por confirmar'],['pagado','Ya pagados']];
+ if(control.tagName==='SELECT'){
+  for(const [valor,titulo] of [...opciones,['equipo_aprobado','Equipamiento aprobado'],['equipo_pendiente','Equipamiento pendiente']]){
+   if(![...control.options].some(o=>o.value===valor))control.add(new Option(titulo,valor));
+  }
+ }
+ // Sustituye solo los botones anteriores, preservando el control de valor y demás contenido.
+ for(const anterior of cont.querySelectorAll('[data-pago-filtro]'))anterior.remove();
+ const barra=node('div',{class:'cc-pay-tabs-v42','data-cc-pago-barra':'true',role:'group','aria-label':'Estado del pago'});
+ for(const [valor,titulo]of opciones){
+  const b=node('button',{type:'button',class:'cc-pay-tab-v42',text:titulo,'data-pago-filtro':valor,'aria-pressed':'false'});
+  barra.append(b);
+ }
+ const selector=node('select',{id:'coordFiltroEquipoPago','aria-label':'Estado del equipamiento'});
+ selector.append(new Option('Todos',''),new Option('Aprobado','equipo_aprobado'),new Option('Pendiente','equipo_pendiente'));
+ const sub=node('div',{id:'coordFiltroEquipoFila',class:'cc-pay-sub-v42',hidden:true},
+  node('label',{htmlFor:'coordFiltroEquipoPago',text:'Equipamiento'}),selector);
+ cont.classList.add('cc-pay-filtros-v42');
+ cont.append(barra,sub);
+ if(!$('ccPagoEstilosV42')){
+  const estilo=node('style',{id:'ccPagoEstilosV42',text:`
+#coordFiltroPagos.cc-pay-filtros-v42{display:flex!important;flex-direction:column!important;align-items:flex-start!important;justify-content:flex-start!important;gap:8px!important;width:100%!important;max-width:100%!important;box-sizing:border-box!important;margin:10px 0!important;}
+#coordFiltroPagos .cc-pay-tabs-v42{display:flex!important;align-items:center!important;justify-content:flex-start!important;flex-wrap:wrap!important;gap:6px!important;max-width:100%!important;}
+#coordFiltroPagos .cc-pay-tab-v42{appearance:none!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;width:auto!important;min-width:0!important;max-width:100%!important;height:auto!important;min-height:32px!important;margin:0!important;padding:7px 12px!important;box-sizing:border-box!important;border:1px solid #d7dfe8!important;border-radius:7px!important;background:#fff!important;color:#26354a!important;font:inherit!important;font-size:12px!important;font-weight:500!important;line-height:1.25!important;white-space:normal!important;box-shadow:none!important;cursor:pointer!important;}
+#coordFiltroPagos .cc-pay-tab-v42:hover:not(:disabled){background:#edf2f8!important;border-color:#a8b6c8!important;}
+#coordFiltroPagos .cc-pay-tab-v42[aria-pressed="true"]{background:#20284b!important;border-color:#20284b!important;color:#fff!important;font-weight:600!important;}
+#coordFiltroPagos .cc-pay-tab-v42:disabled{opacity:.5!important;cursor:not-allowed!important;}
+#coordFiltroPagos .cc-pay-sub-v42{display:flex!important;align-items:center!important;justify-content:flex-start!important;flex-wrap:wrap!important;gap:8px!important;background:#fff!important;border:1px solid #dce4ed!important;border-radius:7px!important;padding:6px 10px!important;box-sizing:border-box!important;max-width:100%!important;}
+#coordFiltroPagos .cc-pay-sub-v42[hidden]{display:none!important;}
+#coordFiltroPagos .cc-pay-sub-v42 label{display:block!important;width:auto!important;margin:0!important;color:#475569!important;font-size:12px!important;font-weight:600!important;white-space:nowrap!important;}
+#coordFiltroPagos .cc-pay-sub-v42 select{display:block!important;width:auto!important;min-width:118px!important;max-width:100%!important;margin:0!important;padding:5px 8px!important;min-height:29px!important;box-sizing:border-box!important;border:1px solid #cbd5e1!important;border-radius:5px!important;background:#fff!important;color:#26354a!important;font:inherit!important;font-size:12px!important;}
+#coordFiltroPagos .cc-pay-tab-v42:focus-visible,#coordFiltroPagos .cc-pay-sub-v42 select:focus-visible{outline:2px solid #0d9488!important;outline-offset:2px!important;}
+`});
+  document.head.append(estilo);
+ }
+ barra.addEventListener('click',event=>{
+  const b=event.target.closest('[data-pago-filtro]');
+  if(!b||b.disabled||!barra.contains(b))return;
+  control.value=b.dataset.pagoFiltro;
+  render();
+ });
+ selector.addEventListener('change',()=>{control.value=selector.value||'pendiente';render();});
+}
 function prepararFiltroPagos() {
   const activo = puedeGestionarPagos();
   $('pagosPendientesExportar').hidden = !activo;
@@ -171,9 +222,16 @@ function prepararFiltroPagos() {
       ? 'Tu operador está activo. Los filtros de pago requieren permisos de Administración.'
       : 'Activa tu operador. Los filtros de pago requieren permisos de Administración.';
   }
+  const valor=filtroPago(),principal=pagoPrincipal(valor);
   for (const opcion of ($('coordFiltroPagos')?.querySelectorAll('[data-pago-filtro]') || [])) {
     opcion.disabled = !activo && Boolean(opcion.dataset.pagoFiltro);
-    opcion.setAttribute('aria-pressed', String(opcion.dataset.pagoFiltro === filtroPago()));
+    opcion.setAttribute('aria-pressed', String(opcion.dataset.pagoFiltro === principal));
+  }
+  const filaEquipo=$('coordFiltroEquipoFila'),selectorEquipo=$('coordFiltroEquipoPago');
+  if(filaEquipo)filaEquipo.hidden=!activo||principal!=='pendiente';
+  if(selectorEquipo){
+   selectorEquipo.disabled=!activo||principal!=='pendiente';
+   selectorEquipo.value=filtrosEquipoPago.has(valor)?valor:'';
   }
 }
 function render(){if(!state.user||!$('cards'))return;prepararFiltroPagos();$('period').textContent=`Período: 01 MARZO ${state.ano} a 01 MARZO ${state.ano+1} (fecha final excluida)`;const filtro=norm($('coordBuscar').value),all=$('showAll').checked;const visibles=filtros.filtrar(state.personas.filter(c=>all||state.travelError||state.loading||operacion.activo(c)||
@@ -451,28 +509,7 @@ async function publicSign(token){
 }
 function cleanup(){consultaPagos++;estadosPago=[];claveSesionPago='';if($('coordSoloPagos')) $('coordSoloPagos').value='';state.unsub.forEach(fn=>fn());state.unsub=[];state.load++;document.querySelectorAll('dialog').forEach(d=>d.close());state.personas=[];state.entregas=[];state.viajes=[];state.stock=[];state.asignaciones=[];state.perfiles.clear();state.operador=null;filtros.limpiar();}
 function init(){
- const filtrosPago=$('coordFiltroPagos'),controlPago=$('coordSoloPagos');
- if(filtrosPago&&controlPago&&!filtrosPago.querySelector('[data-pago-filtro="exportado"]')){
-  if(controlPago.tagName==='SELECT'&&![...controlPago.options].some(o=>o.value==='exportado'))controlPago.add(new Option('Pagos por confirmar','exportado'));
-  const referencia=filtrosPago.querySelector('[data-pago-filtro="pagado"]')||filtrosPago.querySelector('[data-pago-filtro]');
-  const nuevo=node('button',{type:'button',class:referencia?.className||'btn',text:'Pagos por confirmar'});
-  nuevo.dataset.pagoFiltro='exportado';nuevo.setAttribute('aria-pressed','false');filtrosPago.append(nuevo);
- }
- if(filtrosPago&&controlPago){
-  for(const [valor,titulo] of [['equipo_aprobado','Pago · equipo aprobado'],['equipo_pendiente','Pago · equipo pendiente']]){
-   if(controlPago.tagName==='SELECT'&&![...controlPago.options].some(o=>o.value===valor))controlPago.add(new Option(titulo,valor));
-   if(filtrosPago.querySelector('[data-pago-filtro="'+valor+'"]'))continue;
-   const referencia=filtrosPago.querySelector('[data-pago-filtro="pagado"]')||filtrosPago.querySelector('[data-pago-filtro]');
-   const nuevo=node('button',{type:'button',class:referencia?.className||'btn',text:titulo});
-   nuevo.dataset.pagoFiltro=valor;nuevo.setAttribute('aria-pressed','false');filtrosPago.append(nuevo);
-  }
- }
- $('coordFiltroPagos')?.addEventListener('click',event=>{
-   const opcion=event.target.closest('[data-pago-filtro]');
-   if(!opcion||opcion.disabled)return;
-   $('coordSoloPagos').value=opcion.dataset.pagoFiltro;
-   render();
- });
+ instalarBarraPagos();
 
  if(matchMedia('(max-width:690px)').matches&&$('ccFilters'))$('ccFilters').open=false;
  const menus='.cc-dropdown,.cc-card-menu';
