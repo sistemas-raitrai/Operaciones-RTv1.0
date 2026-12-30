@@ -89,7 +89,7 @@ function tripNode(g,assignment,equipo){
 }
 async function loadYear(){const gen=++state.load,ano=state.ano;state.loading=true;state.travelError='';state.viajes=[];render();notice($('status'),'Cargando viajes del año '+ano+'…');try{const [grupos,planes,perfiles,operativasAnuales]=await Promise.all([getDocs(query(collection(db,'coordinacion_grupos_resumen'),where('anoViaje','in',[ano,String(ano)]))),postExisting('cargarConjuntosCoordinadores',{anoViaje:ano}),getDocs(query(collection(db,'coordinacion_perfiles_anuales'),where('anoViaje','in',[ano,String(ano)]))),api('assignmentList',{anoViaje:ano})]);if(gen!==state.load||!state.user)return;const porGrupo=new Map();for(const s of A(planes.conjuntos)){const cid=s.owner==='_borradores'?s.coordinadorId:s.owner;if(!cid||cid==='_borradores')continue;for(const gid of A(s.viajes)){if(!porGrupo.has(String(gid)))porGrupo.set(String(gid),new Map());porGrupo.get(String(gid)).set(cid,s);}}state.asignaciones=operativasAnuales.asignaciones;state.perfiles=new Map(perfiles.docs.map(d=>[d.data().coordinadorId,d.data()]));state.viajes=grupos.docs.map(d=>({id:d.id,...d.data(),asignaciones:porGrupo.get(d.id)||new Map()})).sort((a,b)=>iso(a.fechaInicio).localeCompare(iso(b.fechaInicio)));state.loading=false;notice($('status'),'');render();void filtros.cargar();}catch(e){if(gen!==state.load)return;state.loading=false;state.travelError=e.message;state.perfiles=new Map();notice($('status'),'No se pudieron verificar los viajes: '+e.message+'. Pulsa Actualizar para reintentar.','error');render();}}
 function vigente(meta){if(!meta?.ruta)return {label:'Faltante',cls:'bad'};if(!meta.vence)return {label:'Sin vigencia informada',cls:'warn'};if(meta.emision&&meta.emision>today())return {label:'Emisión futura',cls:'warn'};if(meta.vence<today())return {label:'Vencido',cls:'bad'};const dias=Math.round((Date.parse(meta.vence+'T12:00:00Z')-Date.parse(today()+'T12:00:00Z'))/86400000);return dias<=30?{label:'Por vencer',cls:'warn'}:{label:'Vigente',cls:'ok'};}
-let estadosPago = [], claveSesionPago = '', consultaPagos = 0;
+let estadosPago = [], claveSesionPago = '', consultaPagos = 0, exportandoReportePago=false;
 const filtroPago = () => $('coordSoloPagos')?.value || '';
 const pendientePago = x => ['por_revisar','postergado'].includes(x?.estado);
 const equipoAprobado=e=>['aprobado','ajustes','continuidad'].includes(e);
@@ -103,14 +103,14 @@ function etiquetaEquipo(e){
  };
  return tabla[e]||tabla.sin_verificar;
 }
-const coincideFiltroPago=x=>{
- const f=filtroPago();
+const coincidePagoConFiltro=(x,f)=>{
  if(f==='pagado')return x.estado==='pagado';
  if(f==='exportado')return x.estado==='exportado';
  if(f==='equipo_aprobado')return pendientePago(x)&&!x.asignacionId&&equipoAprobado(x.equipamientoEstado);
  if(f==='equipo_pendiente')return pendientePago(x)&&!x.asignacionId&&x.equipamientoEstado==='pendiente';
  return pendientePago(x);
 };
+const coincideFiltroPago=x=>coincidePagoConFiltro(x,filtroPago());
 function estadoPago(c,id,tipo){
   return estadosPago.find(x=>x.coordinadorId===c.id &&
     (tipo==='operativa'?x.asignacionId===id:!x.asignacionId&&x.grupoId===id));
@@ -141,19 +141,126 @@ const puedeGestionarPagos = () => isSystems() ||
         String(state.user?.email||'').toLowerCase() === 'administracion@raitrai.cl')));
 async function cargarEstadosPago() {
   const consulta = ++consultaPagos;
-  if (!puedeGestionarPagos()) return;
+  if (!puedeGestionarPagos()) return false;
   const sesion = state.user?.uid;
   if ($('coordPagosEstado')) $('coordPagosEstado').textContent = 'Consultando estados de pago…';
   try {
     const {estados} = await api('rendicionPagoEstados');
-    if (consulta !== consultaPagos || state.user?.uid !== sesion || !puedeGestionarPagos()) return;
+    if (consulta !== consultaPagos || state.user?.uid !== sesion || !puedeGestionarPagos()) return false;
+    if(!Array.isArray(estados))throw new Error('Respuesta de estados de pago inválida.');
     estadosPago = estados;
     if ($('coordPagosEstado')) $('coordPagosEstado').textContent = estados.some(x=>pendientePago(x)&&x.grupoId&&!x.asignacionId&&(!x.equipamientoEstado||x.equipamientoEstado==='sin_verificar'))
       ?'Algunos cierres de equipamiento no pudieron verificarse. Pulsa Actualizar para reintentar.':'';
     render();
+    return true;
   } catch(error) {
     if (consulta === consultaPagos && $('coordPagosEstado')) $('coordPagosEstado').textContent = error.message;
+    return false;
   }
+}
+// Reporte administrativo de solo lectura; no genera una orden bancaria ni modifica lotes.
+const nombresFiltroReporte={'':'Todos',pendiente:'Pendientes de pago',exportado:'Pagos por confirmar',pagado:'Ya pagados',equipo_aprobado:'Pendientes de pago · equipamiento aprobado',equipo_pendiente:'Pendientes de pago · equipamiento pendiente'};
+const estadosReportePago={por_revisar:'LISTO PARA REVISAR',postergado:'PENDIENTE DE EXPORTAR',exportado:'EXPORTADO · PENDIENTE DE CONFIRMACIÓN',pagado:'PAGADO'};
+const funcionesReporte={coordinador_general:'COORDINADOR GENERAL',asistente_general:'ASISTENTE DE COORDINACIÓN GENERAL',monitor:'MONITOR DE ENTRETENIMIENTO'};
+function construirReportePago(personas,viajes,asignaciones,ano,valor,obtenerPago){
+ const filas=[];
+ for(const c of personas){
+  const grupos=viajes.filter(g=>g.asignaciones.has(c.id));
+  const operativas=asignaciones.filter(o=>o.coordinadorId===c.id&&Number(o.anoViaje)===ano);
+  let encontrados=0;
+  const agregar=(tipo,item,asignacion,pago)=>{
+   if(valor&&(!pago||!coincidePagoConFiltro(pago,valor)))return;
+   if(!valor&&tipo==='operativa'&&(item.activo===false||item.archivada)&&pago?.estado!=='pagado')return;
+   const grupo=tipo==='grupo';
+   const registro={
+    'Coordinador':U(c.nombre),'ID coordinador':String(c.id),'Tipo':grupo?'VIAJE':tipo==='operativa'?'ASIGNACIÓN OPERATIVA':'SIN ASIGNACIÓN',
+    'Grupo / asignación':grupo?tripTitle(item):tipo==='operativa'?(funcionesReporte[item.funcion]||U(item.funcion||'ASIGNACIÓN OPERATIVA')):'',
+    'ID grupo / asignación':String(item?.id||''),'Negocio':grupo?String(item.numeroNegocio||''):'',
+    'Destino':U(item?.destino||item?.destinoPrincipal||''),'Fecha inicio':iso(item?.fechaInicio||item?.inicio),'Fecha término':iso(item?.fechaFin||item?.fin),
+    'Estado asignación':grupo?(asignacion?.confirmado?'CONFIRMADO':'PLANIFICADO')+' · '+U(asignacion?.estadoCoord||'PENDIENTE'):tipo==='operativa'?(item.activo===false||item.archivada?'INACTIVA':'ACTIVA'):'',
+    'Estado de pago':pago?(estadosReportePago[pago.estado]||U(pago.estado)):'SIN ESTADO DE PAGO',
+    'Equipamiento':grupo&&pendientePago(pago)?etiquetaEquipo(pago.equipamientoEstado).label:tipo==='operativa'?'NO APLICA':'NO DISPONIBLE EN ESTE ESTADO DE PAGO',
+    'Monto pagado CLP':pago?.estado==='pagado'&&typeof pago.monto==='number'&&Number.isFinite(pago.monto)?pago.monto:null,
+    'Monto preparado/exportado CLP':null,'Fecha de pago':pago?.estado==='pagado'?iso(pago.fecha):'',
+    'Referencia de pago':pago?.estado==='pagado'?T(pago.referencia):'',
+    'Lote de pago':'','Partidas confirmadas':'','Partidas rechazadas':'','Observaciones de revisión':''
+   };
+   filas.push({registro,grupoId:grupo?String(item.id):'',coordinadorId:String(c.id),estado:pago?.estado||''});
+   encontrados++;
+  };
+  for(const g of grupos)agregar('grupo',g,g.asignaciones.get(c.id),obtenerPago(c,g.id,'grupo'));
+  for(const o of operativas)agregar('operativa',o,null,obtenerPago(c,o.id,'operativa'));
+  if(!valor&&!encontrados)agregar('sin_asignacion',{},null,null);
+ }
+ return filas;
+}
+async function idRendicionReporte(gid,cid){
+ const bytes=new TextEncoder().encode(JSON.stringify([gid,cid]));
+ const digest=await crypto.subtle.digest('SHA-256',bytes);
+ return [...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,'0')).join('');
+}
+async function enriquecerReportePago(filas){
+ const relevantes=filas.filter(x=>x.grupoId&&['postergado','exportado','pagado'].includes(x.estado));
+ if(!relevantes.length)return '';
+ try{
+  const r=await api('rendicionPagoBandeja');
+  if(!Array.isArray(r.filas))throw new Error('Respuesta inválida.');
+  const porId=new Map(r.filas.map(x=>[x.id,x]));
+  await Promise.all(relevantes.map(async x=>{
+   const info=porId.get(await idRendicionReporte(x.grupoId,x.coordinadorId));
+   if(!info)return;
+   // Si el pago cambió desde la consulta del listado, no mezclar estados ni montos.
+   const compatible=x.estado==='pagado'?info.pagado===true:
+    x.estado==='exportado'?!!info.loteId&&!info.pagado:!info.loteId&&!info.pagado;
+   if(!compatible)return;
+   const reg=x.registro;
+   if(x.estado!=='pagado'&&typeof info.monto==='number'&&Number.isFinite(info.monto))reg['Monto preparado/exportado CLP']=info.monto;
+   reg['Lote de pago']=T(info.loteId);
+   reg['Partidas confirmadas']=A(info.confirmadas).map(U).join(' · ');
+   reg['Partidas rechazadas']=Object.entries(info.rechazadas||{}).map(([k,v])=>U(k)+(v?' · '+T(v):'')).join(' | ');
+  }));
+  return '';
+ }catch(error){
+  return 'No se pudo consultar el detalle de lotes y montos preparados; esos campos pueden estar vacíos.';
+ }
+}
+async function exportarReportePago(){
+ if(exportandoReportePago)return;
+ if(!puedeGestionarPagos())throw new Error('No tienes permiso para exportar estados de pago.');
+ if(state.loading||state.travelError)throw new Error('Espera a que se carguen los viajes antes de exportar.');
+ const X=window.XLSX;
+ if(!X)throw new Error('No se cargó Excel. Recarga la página.');
+ const uid=state.user?.uid,ano=state.ano,valor=filtroPago(),boton=$('coordExportarReportePago');
+ exportandoReportePago=true;
+ if(boton){boton.disabled=true;boton.textContent='Preparando Excel…';}
+ try{
+  if(!await cargarEstadosPago())throw new Error('No se pudieron actualizar los estados de pago. Intenta nuevamente.');
+  if(uid!==state.user?.uid||ano!==state.ano||valor!==filtroPago()||!puedeGestionarPagos()||state.loading||state.travelError)throw new Error('Cambió el filtro o la sesión. Vuelve a exportar.');
+  const filas=construirReportePago(state.filtrados||[],state.viajes,state.asignaciones,ano,valor,estadoPago);
+  if(!filas.length)throw new Error('No hay registros para el filtro seleccionado.');
+  const avisoDetalle=await enriquecerReportePago(filas);
+  if(uid!==state.user?.uid||ano!==state.ano||valor!==filtroPago()||!puedeGestionarPagos()||state.loading||state.travelError)throw new Error('Cambió el filtro o la sesión. Vuelve a exportar.');
+  const detalle=filas.map(x=>x.registro);
+  const columnas=Object.keys(detalle[0]);
+  const hoja=X.utils.json_to_sheet(detalle,{header:columnas});
+  hoja['!autofilter']={ref:hoja['!ref']};
+  hoja['!cols']=[{wch:34},{wch:29},{wch:24},{wch:44},{wch:23},{wch:12},{wch:20},{wch:15},{wch:15},{wch:28},{wch:34},{wch:47},{wch:20},{wch:28},{wch:15},{wch:35},{wch:38},{wch:30},{wch:50},{wch:45}];
+  const contar=(campo)=>{const m=new Map();for(const r of detalle)m.set(r[campo],(m.get(r[campo])||0)+1);return [...m.entries()];};
+  const sumar=campo=>detalle.reduce((n,r)=>n+(typeof r[campo]==='number'?r[campo]:0),0);
+  const filtro=nombresFiltroReporte[valor]||nombresFiltroReporte.pendiente;
+  const resumen=[['REPORTE ADMINISTRATIVO DE COORDINADORES',''],['Filtro',filtro],['Año operativo',ano],['Fecha de exportación',today()],
+   ['Coordinadores únicos',new Set(detalle.map(x=>x['ID coordinador'])).size],['Registros',detalle.length],
+   ['Total pagado CLP',sumar('Monto pagado CLP')],['Total preparado/exportado CLP (no incluye pagados)',sumar('Monto preparado/exportado CLP')],
+   ['Nota','Los montos vacíos no están registrados o no pudieron verificarse; no significan $0. No es un archivo bancario.'],
+   ['Detalle adicional',avisoDetalle||'Los lotes se muestran cuando están disponibles.'],[],['ESTADO DE PAGO','REGISTROS'],...contar('Estado de pago'),[],['EQUIPAMIENTO','REGISTROS'],...contar('Equipamiento')];
+  const hojaResumen=X.utils.aoa_to_sheet(resumen);hojaResumen['!cols']=[{wch:54},{wch:100}];
+  const libro=X.utils.book_new();X.utils.book_append_sheet(libro,hoja,'Detalle');X.utils.book_append_sheet(libro,hojaResumen,'Resumen');
+  X.writeFile(libro,'coordinadores_'+(valor||'todos')+'_'+ano+'_'+today()+'.xlsx');
+  toast('Excel exportado: '+detalle.length+' registros.'+(avisoDetalle?' '+avisoDetalle:''));
+ }finally{
+  exportandoReportePago=false;
+  if(boton){boton.disabled=!puedeGestionarPagos()||state.loading||!!state.travelError;boton.textContent='Exportar Excel';}
+ }
 }
 // Separa el estado de pago del filtro de equipamiento sin cambiar la lógica de filtrado.
 const filtrosEquipoPago=new Set(['equipo_aprobado','equipo_pendiente']);
@@ -180,11 +287,18 @@ function instalarBarraPagos(){
  selector.append(new Option('Todos',''),new Option('Aprobado','equipo_aprobado'),new Option('Pendiente','equipo_pendiente'));
  const sub=node('div',{id:'coordFiltroEquipoFila',class:'cc-pay-sub-v42',hidden:true},
   node('label',{htmlFor:'coordFiltroEquipoPago',text:'Equipamiento'}),selector);
+ const reporte=node('button',{id:'coordExportarReportePago',type:'button',class:'cc-pay-report-v43',text:'Exportar Excel',title:'Descargar reporte del filtro actual (no genera pagos)'});
+ reporte.addEventListener('click',()=>exportarReportePago().catch(e=>notice($('status'),e.message,'error')));
+ const acciones=node('div',{class:'cc-pay-acciones-v43'},barra,reporte);
  cont.classList.add('cc-pay-filtros-v42');
- cont.append(barra,sub);
+ cont.append(acciones,sub);
  if(!$('ccPagoEstilosV42')){
   const estilo=node('style',{id:'ccPagoEstilosV42',text:`
 #coordFiltroPagos.cc-pay-filtros-v42{display:flex!important;flex-direction:column!important;align-items:flex-start!important;justify-content:flex-start!important;gap:8px!important;width:100%!important;max-width:100%!important;box-sizing:border-box!important;margin:10px 0!important;}
+#coordFiltroPagos .cc-pay-acciones-v43{display:flex!important;align-items:center!important;justify-content:space-between!important;flex-wrap:wrap!important;gap:8px!important;width:100%!important;max-width:100%!important;}
+#coordFiltroPagos .cc-pay-report-v43{display:inline-flex!important;align-items:center!important;width:auto!important;min-height:32px!important;margin:0!important;padding:7px 12px!important;border:1px solid #9dc9b0!important;border-radius:7px!important;background:#eef8f1!important;color:#166534!important;font:inherit!important;font-size:12px!important;font-weight:600!important;cursor:pointer!important;white-space:nowrap!important;}
+#coordFiltroPagos .cc-pay-report-v43:disabled{opacity:.5!important;cursor:not-allowed!important;}
+#coordFiltroPagos .cc-pay-report-v43[hidden]{display:none!important;}
 #coordFiltroPagos .cc-pay-tabs-v42{display:flex!important;align-items:center!important;justify-content:flex-start!important;flex-wrap:wrap!important;gap:6px!important;max-width:100%!important;}
 #coordFiltroPagos .cc-pay-tab-v42{appearance:none!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;width:auto!important;min-width:0!important;max-width:100%!important;height:auto!important;min-height:32px!important;margin:0!important;padding:7px 12px!important;box-sizing:border-box!important;border:1px solid #d7dfe8!important;border-radius:7px!important;background:#fff!important;color:#26354a!important;font:inherit!important;font-size:12px!important;font-weight:500!important;line-height:1.25!important;white-space:normal!important;box-shadow:none!important;cursor:pointer!important;}
 #coordFiltroPagos .cc-pay-tab-v42:hover:not(:disabled){background:#edf2f8!important;border-color:#a8b6c8!important;}
@@ -227,6 +341,8 @@ function prepararFiltroPagos() {
     opcion.disabled = !activo && Boolean(opcion.dataset.pagoFiltro);
     opcion.setAttribute('aria-pressed', String(opcion.dataset.pagoFiltro === principal));
   }
+  const botonReporte=$('coordExportarReportePago');
+  if(botonReporte){botonReporte.hidden=!activo;botonReporte.disabled=!activo||exportandoReportePago||state.loading||!!state.travelError;}
   const filaEquipo=$('coordFiltroEquipoFila'),selectorEquipo=$('coordFiltroEquipoPago');
   if(filaEquipo)filaEquipo.hidden=!activo||principal!=='pendiente';
   if(selectorEquipo){
