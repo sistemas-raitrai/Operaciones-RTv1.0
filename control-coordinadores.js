@@ -73,13 +73,44 @@ function renderOperator(){const active=!!state.operador;$('operatorLabel').textC
 async function toggleOperator(){if(state.operador){await api('deactivate');deactivateLocal();toast('Operador desactivado.');return;}const d=modal('Activar operador',{wide:false}),form=node('form');const pin=field('Clave del operador',{type:'password',required:true,autocomplete:'off',maxLength:30});pin.input.inputMode='numeric';form.append(pin.wrap);const b=node('button',{type:'submit',class:'btn primary',text:'Activar'});form.append(node('div',{class:'modalfoot'},b));form.onsubmit=async e=>{e.preventDefault();b.disabled=true;try{const r=await api('activate',{clave:pin.input.value});setOperator({nombre:r.operador,token:r.token,expires:r.expires});d.close();}catch(err){notice(d._status,err.message,'error');}finally{pin.input.value='';b.disabled=false;}};d._body.append(form);pin.input.focus();}
 let lastActivity=Date.now();document.addEventListener('pointerdown',()=>lastActivity=Date.now());document.addEventListener('keydown',()=>lastActivity=Date.now());setInterval(()=>{if(state.operador&&!isSystems()&&(Date.now()-lastActivity>15*60000||state.operador.expires<=Date.now())){deactivateLocal();toast('Operador desactivado por inactividad.');}},30000);
 function tripTitle(g){return U(g.aliasGrupo||g.nombre||[g.colegio,g.curso].filter(Boolean).join(' ')||g.id).replace(/\s*\(20\d{2}\)\s*/g,' ').trim();}
-function tripNode(g,assignment){const n=node('div',{class:'trip'},text('strong',tripTitle(g)),text('div',`ID ${g.id} · NEGOCIO ${g.numeroNegocio||'—'} · ${U(g.destino||g.destinoPrincipal)}`),text('div',`${fecha(g.fechaInicio||g.inicio)} a ${fecha(g.fechaFin||g.fin)}`));if(assignment)n.append(text('span',`${assignment.confirmado?'CONFIRMADO':'PLANIFICADO'} · ${U(assignment.estadoCoord||'pendiente')}`,'mini'));return n;}
+function tripNode(g,assignment,equipo){
+ const n=node('div',{class:'trip'},text('strong',tripTitle(g)),text('div',`ID ${g.id} · NEGOCIO ${g.numeroNegocio||'—'} · ${U(g.destino||g.destinoPrincipal)}`),text('div',`${fecha(g.fechaInicio||g.inicio)} a ${fecha(g.fechaFin||g.fin)}`));
+ if(assignment){
+  const estado=text('span',`${assignment.confirmado?'CONFIRMADO':'PLANIFICADO'} · ${U(assignment.estadoCoord||'pendiente')}`,'mini');
+  if(equipo){
+   const info=etiquetaEquipo(equipo);
+   const marca=text('span',info.label,'');marca.title=info.title;
+   marca.style.cssText='font-weight:700;color:'+info.color+';';
+   estado.append(' // ',marca);
+  }
+  n.append(estado);
+ }
+ return n;
+}
 async function loadYear(){const gen=++state.load,ano=state.ano;state.loading=true;state.travelError='';state.viajes=[];render();notice($('status'),'Cargando viajes del año '+ano+'…');try{const [grupos,planes,perfiles,operativasAnuales]=await Promise.all([getDocs(query(collection(db,'coordinacion_grupos_resumen'),where('anoViaje','in',[ano,String(ano)]))),postExisting('cargarConjuntosCoordinadores',{anoViaje:ano}),getDocs(query(collection(db,'coordinacion_perfiles_anuales'),where('anoViaje','in',[ano,String(ano)]))),api('assignmentList',{anoViaje:ano})]);if(gen!==state.load||!state.user)return;const porGrupo=new Map();for(const s of A(planes.conjuntos)){const cid=s.owner==='_borradores'?s.coordinadorId:s.owner;if(!cid||cid==='_borradores')continue;for(const gid of A(s.viajes)){if(!porGrupo.has(String(gid)))porGrupo.set(String(gid),new Map());porGrupo.get(String(gid)).set(cid,s);}}state.asignaciones=operativasAnuales.asignaciones;state.perfiles=new Map(perfiles.docs.map(d=>[d.data().coordinadorId,d.data()]));state.viajes=grupos.docs.map(d=>({id:d.id,...d.data(),asignaciones:porGrupo.get(d.id)||new Map()})).sort((a,b)=>iso(a.fechaInicio).localeCompare(iso(b.fechaInicio)));state.loading=false;notice($('status'),'');render();void filtros.cargar();}catch(e){if(gen!==state.load)return;state.loading=false;state.travelError=e.message;state.perfiles=new Map();notice($('status'),'No se pudieron verificar los viajes: '+e.message+'. Pulsa Actualizar para reintentar.','error');render();}}
 function vigente(meta){if(!meta?.ruta)return {label:'Faltante',cls:'bad'};if(!meta.vence)return {label:'Sin vigencia informada',cls:'warn'};if(meta.emision&&meta.emision>today())return {label:'Emisión futura',cls:'warn'};if(meta.vence<today())return {label:'Vencido',cls:'bad'};const dias=Math.round((Date.parse(meta.vence+'T12:00:00Z')-Date.parse(today()+'T12:00:00Z'))/86400000);return dias<=30?{label:'Por vencer',cls:'warn'}:{label:'Vigente',cls:'ok'};}
 let estadosPago = [], claveSesionPago = '', consultaPagos = 0;
 const filtroPago = () => $('coordSoloPagos')?.value || '';
 const pendientePago = x => ['por_revisar','postergado'].includes(x?.estado);
-const coincideFiltroPago=x=>filtroPago()==='pagado'?x.estado==='pagado':filtroPago()==='exportado'?x.estado==='exportado':pendientePago(x);
+const equipoAprobado=e=>['aprobado','ajustes','continuidad'].includes(e);
+function etiquetaEquipo(e){
+ const tabla={
+  aprobado:{label:'EQUIPAMIENTO APROBADO',color:'#166534',title:'Devolución completa; no hay pendientes de custodia.'},
+  ajustes:{label:'EQUIPAMIENTO APROBADO CON AJUSTES',color:'#16558a',title:'Revisión vigente; existen excepciones registradas, con o sin descuento.'},
+  continuidad:{label:'EQUIPAMIENTO APROBADO · CONTINUIDAD',color:'#16558a',title:'Revisión vigente; conserva implementos para un viaje posterior.'},
+  pendiente:{label:'EQUIPAMIENTO PENDIENTE',color:'#92400e',title:'Debe confirmar o actualizar el cierre general del coordinador.'},
+  sin_verificar:{label:'EQUIPAMIENTO SIN VERIFICAR',color:'#64748b',title:'No se pudo verificar el cierre. Actualiza la página.'}
+ };
+ return tabla[e]||tabla.sin_verificar;
+}
+const coincideFiltroPago=x=>{
+ const f=filtroPago();
+ if(f==='pagado')return x.estado==='pagado';
+ if(f==='exportado')return x.estado==='exportado';
+ if(f==='equipo_aprobado')return pendientePago(x)&&!x.asignacionId&&equipoAprobado(x.equipamientoEstado);
+ if(f==='equipo_pendiente')return pendientePago(x)&&!x.asignacionId&&x.equipamientoEstado==='pendiente';
+ return pendientePago(x);
+};
 function estadoPago(c,id,tipo){
   return estadosPago.find(x=>x.coordinadorId===c.id &&
     (tipo==='operativa'?x.asignacionId===id:!x.asignacionId&&x.grupoId===id));
@@ -117,7 +148,8 @@ async function cargarEstadosPago() {
     const {estados} = await api('rendicionPagoEstados');
     if (consulta !== consultaPagos || state.user?.uid !== sesion || !puedeGestionarPagos()) return;
     estadosPago = estados;
-    if ($('coordPagosEstado')) $('coordPagosEstado').textContent = '';
+    if ($('coordPagosEstado')) $('coordPagosEstado').textContent = estados.some(x=>pendientePago(x)&&x.grupoId&&!x.asignacionId&&(!x.equipamientoEstado||x.equipamientoEstado==='sin_verificar'))
+      ?'Algunos cierres de equipamiento no pudieron verificarse. Pulsa Actualizar para reintentar.':'';
     render();
   } catch(error) {
     if (consulta === consultaPagos && $('coordPagosEstado')) $('coordPagosEstado').textContent = error.message;
@@ -152,8 +184,9 @@ function render(){if(!state.user||!$('cards'))return;prepararFiltroPagos();$('pe
  for(const c of visibles){const card=node('article',{class:'person'}),photo=node('div',{class:'thumb'});if(/^https:\/\//i.test(c.fotoURL||'')){const img=node('img',{src:c.fotoURL,alt:U(c.nombre),loading:'lazy'});img.onerror=()=>photo.replaceChildren(text('span','Sin foto'));photo.append(img);}else photo.append(text('span','Sin foto'));const info=node('div',{class:'person-info'},text('strong',U(c.nombre)));
   card.append(node('div',{class:'person-top'},photo,info,button('Ver ficha',()=>verDatos(c),'small')));
   const agenda=node('div',{class:'agenda'},text('h3','Viajes y asignaciones'));const gs=state.viajes.filter(g=>g.asignaciones.has(c.id));if(state.loading)agenda.append(text('p','Cargando viajes…','mini'));else if(state.travelError)agenda.append(text('p','Viajes sin verificar.','mini'));else if(!gs.length)agenda.append(text('p','Sin viajes asignados registrados.','mini'));else gs.forEach(g=>{
-    const viaje=tripNode(g,g.asignaciones.get(c.id));
     const pago=estadoPago(c,g.id,'grupo');
+    const equipo=puedeGestionarPagos()&&pendientePago(pago)?(pago.equipamientoEstado||'sin_verificar'):'';
+    const viaje=tripNode(g,g.asignaciones.get(c.id),equipo);
     if(pago && puedeGestionarPagos()){
       const exportado=pago.estado==='exportado', pagado=pago.estado==='pagado';
       viaje.classList.add(pagado?'trip-pago-pagado':exportado?'trip-pago-exportado':'trip-pago-listo');
@@ -323,7 +356,7 @@ function documents(c,focusId=''){
  const estadoCierre=node('div',{class:'delivery'});
  const historial=node('details',{},text('summary','Anexos individuales y movimientos de Bodega · historial'),list);
  historial.open=!!focusId;
- const editarCierre=button('Confirmar devolución del coordinador',()=>documentosNuevos.revisarGeneral(latest(c.id)||c,cargarCierre),'primary');
+ const editarCierre=button('Confirmar devolución del coordinador',()=>documentosNuevos.revisarGeneral(latest(c.id)||c,async()=>{await cargarCierre();if(puedeGestionarPagos())await cargarEstadosPago();}),'primary');
  let cierreGeneral=null,turnoCierre=0;
  async function cargarCierre(){
   const turno=++turnoCierre;
@@ -424,6 +457,15 @@ function init(){
   const referencia=filtrosPago.querySelector('[data-pago-filtro="pagado"]')||filtrosPago.querySelector('[data-pago-filtro]');
   const nuevo=node('button',{type:'button',class:referencia?.className||'btn',text:'Pagos por confirmar'});
   nuevo.dataset.pagoFiltro='exportado';nuevo.setAttribute('aria-pressed','false');filtrosPago.append(nuevo);
+ }
+ if(filtrosPago&&controlPago){
+  for(const [valor,titulo] of [['equipo_aprobado','Pago · equipo aprobado'],['equipo_pendiente','Pago · equipo pendiente']]){
+   if(controlPago.tagName==='SELECT'&&![...controlPago.options].some(o=>o.value===valor))controlPago.add(new Option(titulo,valor));
+   if(filtrosPago.querySelector('[data-pago-filtro="'+valor+'"]'))continue;
+   const referencia=filtrosPago.querySelector('[data-pago-filtro="pagado"]')||filtrosPago.querySelector('[data-pago-filtro]');
+   const nuevo=node('button',{type:'button',class:referencia?.className||'btn',text:titulo});
+   nuevo.dataset.pagoFiltro=valor;nuevo.setAttribute('aria-pressed','false');filtrosPago.append(nuevo);
+  }
  }
  $('coordFiltroPagos')?.addEventListener('click',event=>{
    const opcion=event.target.closest('[data-pago-filtro]');
